@@ -18,8 +18,9 @@ markov_cache.py        # reusable, text-agnostic core library
   ├─ predictive dists     global_dist (add-alpha), combine_linear, combine_dirichlet
   └─ evaluate             prequential bits/symbol, overall + per-position buckets
 
-demo_stage1.py         # driver: 3 experiments + figure
-stage1_results.png     # warm-up curve, burstiness sweep, order sweep
+demo_stage1.py             # driver: 3 experiments + figure
+results/stage1_results.png # warm-up curve, burstiness sweep, order sweep
+gui_app.py                 # (planned, item 2.4) Streamlit interactive demo
 ```
 
 Design invariants to preserve across all future work:
@@ -74,7 +75,10 @@ order-1 cache is the sweet spot; gain tracks `pi_ctx`).
 
 > Ordering note: per project direction, **stress-testing on real tokenized text is the immediate
 > next item**, and the **PPM / induction predictor is the final item**. The items in between are
-> the minimum scaffolding real text forces on us before PPM is worth building.
+> the minimum scaffolding real text forces on us before PPM is worth building. An **interactive
+> GUI demo (item 2.4)** lands just before PPM: it builds directly on the diagnostics from 2.3 and
+> the real-text source from 2.1, and is designed so PPM can later drop in as one more selectable
+> method without GUI rework.
 
 ### 2.1 🔜 Stress-test on real tokenized text  *(NEXT)*
 
@@ -90,7 +94,7 @@ We need to know how much of the stage-1 story survives contact with reality befo
 - Re-run all three stage-1 experiments on real text and record bits/symbol vs. the global baseline.
 - **Re-run in the harsh regime that broke the cache during stage-1 development** (large `V`, short
   documents). Document where the fixed-order cache drowns in estimation noise — this is the empirical
-  setup that PPM (item 2.4) must beat.
+  setup that PPM (item 2.5) must beat.
 
 **Acceptance criteria**
 - Character-level: cache produces a positive, reproducible bits/symbol reduction over global-only,
@@ -132,7 +136,63 @@ and (b) visualize how much the model leans on the cache over time.
 **Acceptance:** a plot of "reliance on context vs. position," and tuned weights that match or beat
 the hand-set values from stage 1.
 
-### 2.4 ⬜ PPM / induction predictor  *(FINAL ITEM)*
+### 2.4 ⬜ Interactive GUI demo (Streamlit)
+
+**Why.** The whole project is pedagogical, and the payload is the *split* between baked-in
+knowledge and in-context adaptation. The static 3-panel figure shows the *conclusions*; an
+interactive GUI lets a learner **turn the knobs and watch the cause** — the single biggest
+teaching multiplier available before PPM. It also gives every later result (real-text, tuned
+weights, eventually PPM) an immediate, shareable front-end.
+
+**Stack.** **Streamlit** (`streamlit run gui_app.py`): pure-Python, browser-based, sliders +
+live charts with minimal code, and a URL that can be shared with students. Charts via the
+existing matplotlib (or Altair). New dependency: `streamlit` (add to `requirements.txt`).
+
+**Design invariant.** `gui_app.py` is a **pure driver/view layer** — it imports `markov_cache.py`
+and never modifies it. The single-document streaming view must preserve **prequential discipline**
+(score the symbol, *then* let the cache observe it), reusing the public API (`global_dist`,
+`combine_linear`, `combine_dirichlet`, `MarkovCounts.observe`). The core library stays
+text-agnostic. Build it **forward-compatible**: the data source is pluggable (synthetic now,
+real-text adapter from 2.1 later) and the combination method is a selectable list that PPM
+(item 2.5) can join with no GUI rework.
+
+**Views to build**
+- **Knob panel** — `V`, model/cache order, `pi_ctx`, `doc_len`, concentrations `G`/`D`, seed,
+  combination method, and `λ` / Dirichlet `a`. Plus a **regime indicator**: show `L/V` with a
+  green/red "cache should help / cache will be noise" hint (the tutorial's rule of thumb, live).
+- **Live warm-up curve** — bits/symbol vs. position (Experiment 1), redrawn as knobs change;
+  global-only flat line vs. descending cache lines.
+- **Single-document streaming view (the centerpiece)** — step/play through one document
+  symbol-by-symbol. At each step render the three predictive distributions (global / cache /
+  combined) as side-by-side bars with the *true next symbol* highlighted, a running bits/symbol
+  meter, and an **"effective cache weight" gauge** $1 - a/(n_c+a)$ = "how much the model is
+  trusting context right now" (the visual form of the 2.3 diagnostic).
+- **On-demand sweeps** — burstiness and cache-order sweeps (Experiments 2–3) behind a "Run"
+  button, since they recompute many `evaluate` passes and are too slow to run on every slider move.
+
+**Tasks**
+- Add `gui_app.py` and a `streamlit` entry to `requirements.txt`; document `streamlit run gui_app.py`
+  in the README and tutorial.
+- Factor the stage-1 experiments so the GUI and `demo_stage1.py` call the *same* computation
+  functions (no logic duplicated between driver and GUI).
+- Cache expensive computations across reruns (e.g., Streamlit `@st.cache_data` on corpus build and
+  global-model fit keyed by the knobs) so the UI stays responsive.
+
+**Acceptance criteria**
+- The warm-up curve and streaming view update live as the knobs move; moving `pi_ctx` to 0 and into
+  the sparse regime (large `V`, short `doc_len`) visibly drives the cache gain negative on screen —
+  i.e., the GUI reproduces the stage-1 lessons interactively.
+- The streaming view's running bits/symbol agrees with `evaluate()` on the same document/seed
+  (prequential discipline preserved — a direct numeric cross-check against the library).
+- No changes to `markov_cache.py` are required to ship the GUI.
+
+**Risks / notes**
+- Streamlit's rerun-on-interaction model makes naïve full sweeps slow; lean on caching and the
+  "Run sweep" button, and keep the live-updating views to single-pass computations.
+- The streaming animation needs `st.session_state` (or a placeholder + loop) to hold position
+  between reruns; keep that state-management contained to `gui_app.py`.
+
+### 2.5 ⬜ PPM / induction predictor  *(FINAL ITEM)*
 
 **Why this is last.** It is the payoff. Items 2.1–2.3 will have shown, with real numbers, the core
 weakness of a *fixed-order* cache: it must pick one order and thereby trade specificity against
@@ -171,7 +231,8 @@ a **variable-order** local model.
 | **M1 — Stage 1 (done)** | 1.1–1.6 | Three experiments reproduce; figure generated |
 | **M2 — Real text** | 2.1 (+ 2.2 if needed) | Regime map written; char-level gain confirmed |
 | **M3 — Tuning** | 2.3 | Context-reliance plot; tuned weights |
-| **M4 — Stage 2 (PPM)** | 2.4 | PPM beats fixed cache in the harsh regime, order-free |
+| **M4 — GUI demo** | 2.4 | Streamlit app: live warm-up curve + streaming view; lessons reproduce interactively |
+| **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |
 
 ---
 
@@ -183,4 +244,5 @@ a **variable-order** local model.
       smoothing bugs).
 - [ ] Combiners verified to reduce to the global model on an empty cache.
 - [ ] Real-text adapter has a round-trip test (ids → tokens → ids).
+- [ ] GUI streaming view's running bits/symbol cross-checks against `evaluate()` on the same seed.
 - [ ] PPM back-off verified to never return probability 0 (must always reach a smoothed base).

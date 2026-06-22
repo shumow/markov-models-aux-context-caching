@@ -52,7 +52,8 @@ burstiness sweep, cache-order sweep, all reproducing the documented numbers.
 1. Stress-test on real tokenized text (character- then word-level). *(immediate next)*
 2. Robust global smoothing / back-off for large vocabularies.
 3. Adaptive combination weight + a "reliance on context" diagnostic plot.
-4. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head).
+4. **Interactive GUI demo (Streamlit)** — turn the knobs live; warm-up curve + a symbol-by-symbol streaming view with a "reliance on context" gauge.
+5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head).
 
 ## Design invariants (preserve across future work)
 
