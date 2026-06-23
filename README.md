@@ -31,11 +31,12 @@ The demo prints three blocks of results and writes the figure to
 
 | Path | What it is |
 |---|---|
-| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, predictive distributions, combiners, prequential `evaluate`. Operates on sequences of integer symbols, so any tokenizer can feed it. |
+| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, `BackoffModel` (Witten-Bell), predictive distributions, combiners, prequential `evaluate`. Operates on sequences of integer symbols, so any tokenizer can feed it. |
 | `demo_stage1.py` | Stage-1 driver (synthetic source): the three experiments + the 3-panel figure. |
 | `text_adapter.py` | Thin token↔id adapter (char/word) so real text can feed the core, which stays text-agnostic. |
 | `fetch_corpus.py` | Downloads + cleans a public-domain Gutenberg book into `data/` (gitignored) on first use. |
 | `demo_stage2_realtext.py` | Stage-2.1 driver: the real-text regime map + figure. |
+| `demo_smoothing.py` | Stage-2.2 driver: add-α vs Witten-Bell back-off baseline + figure. |
 | `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
@@ -56,11 +57,15 @@ The honest finding — the fixed-order cache is marginal-to-harmful on real pros
 (it *hurts* at the stage-1 default weight; ≤0.03 bits even oracle-tuned) — sharpens
 the case for PPM. See [docs/04_realtext_results.md](docs/04_realtext_results.md).
 
+**Stage 2.2 (done):** strong global baseline via Witten-Bell back-off
+(`python3 demo_smoothing.py`). Global-only improves **+1.26 bits at word level**;
+re-measured against it, the cache's gain shrinks — add-α had been flattering it.
+
 **Next up (see [docs/02_dev_plan.md](docs/02_dev_plan.md)):**
 
 1. ~~Stress-test on real tokenized text.~~ ✅ done
-2. Robust global smoothing / back-off for large vocabularies. *(immediate next)*
-3. Adaptive combination weight + a "reliance on context" diagnostic plot.
+2. ~~Robust global smoothing / back-off for large vocabularies.~~ ✅ done
+3. Adaptive combination weight + a "reliance on context" diagnostic plot. *(immediate next)*
 4. **Interactive GUI demo (Streamlit)** — turn the knobs live; warm-up curve + a symbol-by-symbol streaming view with a "reliance on context" gauge.
 5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head).
 

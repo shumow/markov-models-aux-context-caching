@@ -103,11 +103,62 @@ class MarkovCounts:
         return self.counts.get(self._ctx(history), None)
 
 
+class BackoffModel:
+    """Interpolated Witten-Bell back-off over orders 0..max_order.
+
+    A strong, hyperparameter-free global baseline. Add-alpha-to-uniform sends every
+    unseen context to 1/V, which is a weak opponent on large vocabularies and
+    unfairly flatters the cache. Here an unseen high-order context instead backs off
+    to the *next lower order* (ultimately the real unigram distribution), so the
+    global model actually knows something everywhere.
+
+    Witten-Bell sets the interpolation weight from how many *distinct* continuations
+    a context has been seen with: P_k(w|c) = lam * MLE_k(w|c) + (1-lam) * P_{k-1},
+    with lam = N(c) / (N(c) + T(c)), where N(c) is the total count after c and T(c)
+    the number of distinct symbols seen after c. lam -> 0 (full back-off) when the
+    context is unseen; -> 1 when it is rich and unambiguous. No tuning, and the
+    result is a proper normalized distribution (so bits/symbol stays valid).
+
+    Drop-in for MarkovCounts as the *global* model: `global_dist` dispatches on type,
+    so `evaluate` and the combiners are unchanged.
+    """
+
+    def __init__(self, max_order, V):
+        self.max_order = max_order
+        self.V = V
+        self.levels = [MarkovCounts(k, V) for k in range(max_order + 1)]
+
+    def fit(self, sequences):
+        for m in self.levels:
+            m.fit(sequences)
+        return self
+
+    def dist(self, history):
+        p = np.full(self.V, 1.0 / self.V)        # uniform base (the "order -1" prior)
+        for level in self.levels:                # interpolate from low order upward
+            arr = level.raw_counts(history)
+            if arr is None:
+                continue                          # context unseen at this order
+            N = arr.sum()
+            if N == 0:
+                continue
+            T = float((arr > 0).sum())            # distinct continuations seen
+            lam = N / (N + T)
+            p = lam * (arr / N) + (1.0 - lam) * p
+        return p
+
+
 # --------------------------------------------------------------------------- #
 # Predictive distributions
 # --------------------------------------------------------------------------- #
 def global_dist(model, history, alpha=0.1):
-    """Smoothed global predictive distribution (add-alpha backing off to uniform)."""
+    """Smoothed global predictive distribution.
+
+    Dispatches on the global model: a BackoffModel uses interpolated Witten-Bell
+    back-off; a plain MarkovCounts uses add-alpha smoothing backing off to uniform.
+    Signature is stable so `evaluate` and the combiners don't change."""
+    if isinstance(model, BackoffModel):
+        return model.dist(history)
     V = model.V
     arr = model.raw_counts(history)
     if arr is None:

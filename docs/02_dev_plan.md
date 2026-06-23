@@ -15,7 +15,8 @@ measured number, and each stage should expose the limitation that motivates the 
 markov_cache.py        # reusable, text-agnostic core library
   ├─ synthetic source     peaky_transition_matrix, sample_document, make_corpus
   ├─ MarkovCounts         order-k count table; serves as BOTH global model and cache
-  ├─ predictive dists     global_dist (add-alpha), combine_linear, combine_dirichlet
+  ├─ BackoffModel         interpolated Witten-Bell back-off; strong global baseline (item 2.2)
+  ├─ predictive dists     global_dist (dispatches add-alpha vs back-off), combine_linear/_dirichlet
   └─ evaluate             prequential bits/symbol, overall + per-position buckets
 
 demo_stage1.py             # driver: 3 experiments + figure (synthetic source)
@@ -25,6 +26,8 @@ text_adapter.py            # thin token<->id adapter (char/word); keeps core tex
 fetch_corpus.py            # download + clean a public-domain Gutenberg book into data/
 demo_stage2_realtext.py    # item 2.1 driver: real-text regime map + figure
 results/stage2_realtext.png
+demo_smoothing.py          # item 2.2 driver: add-alpha vs Witten-Bell back-off + figure
+results/stage2_smoothing.png
 
 gui_app.py                 # (planned, item 2.4) Streamlit interactive demo
 ```
@@ -127,24 +130,35 @@ data. This flat, marginal result is exactly the empirical gap PPM (item 2.5) mus
   mirroring the historical cache-model literature.
 - The current `global_dist` backs off only to uniform; on large `V` this is weak (see 2.2).
 
-### 2.2 🔜 Robust global smoothing / back-off for large vocabularies  *(NEXT)*
+### 2.2 ✅ Robust global smoothing / back-off for large vocabularies  *(done)*
 
 **Why.** Add-$\alpha$-to-uniform is fine for `V = 12` but a poor global baseline for real word-level
 vocabularies, which would unfairly flatter the cache. We want the global model to be a *strong*
 baseline so the cache's gain reflects real in-context information, not a weak opponent.
 
 **Tasks**
-- Add interpolated back-off (e.g., order-$k$ → order-$(k{-}1)$ → … → unigram), or Kneser–Ney-style
-  smoothing, behind the existing `global_dist` interface.
-- Keep the function signature stable so `evaluate` and the combiners don't change.
+- ✅ Added `BackoffModel` — interpolated **Witten-Bell** back-off over orders $0..k$ (hyperparameter-free,
+  returns a proper normalized distribution). Chosen over Kneser–Ney for pedagogical clarity; KN is a
+  stretch goal.
+- ✅ Kept the interface stable: `global_dist` now *dispatches on model type*, so `evaluate` and the
+  combiners are untouched. Stage-1 numbers reproduce exactly (no regression).
 
-**Acceptance:** global-only bits/symbol improves on real text vs. add-$\alpha$; cache gains are
-re-measured against this stronger baseline.
+**Result (driver: `demo_smoothing.py`, figure: `results/stage2_smoothing.png`).**
+Global-only bits/symbol improves vs. add-$\alpha$, dramatically where it matters — **word-level
+(large `V`): 8.481 → 7.224, a +1.258 bit gain**; char-level barely moves (+0.011, since add-$\alpha$
+is already fine at `V = 91`). Re-measured against this stronger baseline the cache's already-marginal
+gain **shrinks further** (word best-gain +0.024 → +0.015), confirming that add-$\alpha$ was flattering
+the cache. The fair opponent for PPM (item 2.5) is now this back-off model, not add-$\alpha$-to-uniform.
 
-### 2.3 ⬜ Adaptive combination weight & diagnostics
+**Acceptance:** ✅ global-only improves on real text vs. add-$\alpha$; ✅ cache gains re-measured
+against the stronger baseline.
+
+### 2.3 🔜 Adaptive combination weight & diagnostics  *(NEXT)*
 
 **Why.** Fixed $\lambda$ and fixed prior strength $a$ are crude. We want to (a) tune them properly
-and (b) visualize how much the model leans on the cache over time.
+and (b) visualize how much the model leans on the cache over time. Item 2.1 made this urgent: the
+real-text cache gain is dominated by $a$, and the numbers so far use an *oracle* $a$ tuned on the
+test set — this item replaces that with honest held-out tuning.
 
 **Tasks**
 - Tune $\lambda$ / $a$ on held-out data (simple grid or EM for the interpolation weight).
@@ -248,7 +262,7 @@ a **variable-order** local model.
 | Milestone | Contents | Exit criterion |
 |---|---|---|
 | **M1 — Stage 1 (done)** | 1.1–1.6 | Three experiments reproduce; figure generated |
-| **M2 — Real text** | 2.1 (+ 2.2 if needed) | ✅ Regime map written; cache shown marginal-to-harmful on real prose |
+| **M2 — Real text** | 2.1 + 2.2 | ✅ Regime map written; cache marginal-to-harmful; back-off baseline (+1.26 bits at word level) |
 | **M3 — Tuning** | 2.3 | Context-reliance plot; tuned weights |
 | **M4 — GUI demo** | 2.4 | Streamlit app: live warm-up curve + streaming view; lessons reproduce interactively |
 | **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |

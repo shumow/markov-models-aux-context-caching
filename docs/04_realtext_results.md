@@ -101,10 +101,12 @@ empirical gap stage 2 is built to close.
 
 ## 7. Follow-on hooks
 
-- **Item 2.2 (robust global smoothing):** the word-level global uses add-α-to-uniform,
-  which is weak at `V≈7000` (every unseen context backs off to `1/7000`). A real
-  back-off baseline would raise the global bar further and shrink the cache's apparent
-  room — measure the cache against *that*.
+- **Item 2.2 (robust global smoothing) — ✅ done:** the word-level global used
+  add-α-to-uniform, weak at `V≈7000` (every unseen context backs off to `1/7000`).
+  Replacing it with interpolated Witten-Bell back-off (`BackoffModel`) raised the
+  word-level global by **+1.26 bits** (8.481 → 7.224), and the cache's best gain,
+  re-measured against that fair baseline, shrank (+0.024 → +0.015) — confirming
+  add-α had been flattering the cache. See `demo_smoothing.py`.
 - **Item 2.3 (adaptive weight):** `a` clearly must be tuned, not fixed; these numbers
   use an oracle `a` and should be redone with held-out tuning.
 - **Item 2.5 (PPM):** beat the fixed-order cache in exactly this harsh regime, order-free.
