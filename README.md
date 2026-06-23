@@ -34,7 +34,10 @@ streamlit run gui_app.py
 ```
 
 Sidebar knobs + a live regime indicator, and three tabs: warm-up curve, a
-symbol-by-symbol streaming view with a "reliance on context" gauge, and on-demand sweeps.
+symbol-by-symbol streaming view with a "reliance on context" gauge, and on-demand
+sweeps. Selectable approach (global / linear / dirichlet / **ppm**); switch the
+streaming source to **repeated passage** and pick `ppm` to watch an induction head
+**copy** — its surprise drops to ~0 on the second/third repeat.
 
 ## Layout
 

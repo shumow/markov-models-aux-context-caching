@@ -344,6 +344,67 @@ a *fixed-order* cache: it must pick one order and thereby trade specificity agai
 
 ---
 
+## 2-bis. Stage 3 — productionizing the predictor
+
+Stage 2 ended with `PpmPredictor` working but only reachable from `demo_ppm.py`, and with a known
+footgun (naive PPM hurts on real text unless `min_order` is hand-set). Two follow-ons close those gaps.
+Both keep the design invariants: original code untouched, approach caller-selectable, prequential.
+
+### 3.1 ✅ PPM in the interactive GUI + a live copy demonstration  *(done)*
+
+> **Built.** `gui_app.py` rewritten onto the predictor seam (`make_predictor` / `evaluate_predictor`):
+> all four approaches — global / linear / dirichlet / **ppm** — share one path. PPM is selectable with
+> its own knobs (max order, min order, discount). Added a streaming **data-source toggle** (synthetic
+> vs. *repeated passage*); on the repeated passage with `approach=ppm`, the streaming surprise collapses
+> across copies (measured **4.15 → 0.36 → 0.01 → 0.00 bits**) while an order-1 cache plateaus at ~2.3 —
+> induction, live. Reliance gauge generalized via the new additive `local_reliance(history)` on every
+> predictor (PPM hits ~1.0 on a verbatim repeat). Verified with AppTest across all PPM paths; stage-1
+> numbers unchanged.
+
+**Why.** The induction/copy result is the project's most striking moment, and it currently lived only
+in a terminal table. The GUI now lets a learner *select* `approach="ppm"` and *watch* it copy.
+
+**Tasks**
+- Add `"ppm"` to the GUI's combination-method selector, with its own knobs (max order, min order,
+  discount) shown only in PPM mode.
+- Refactor the warm-up and streaming views onto the **predictor seam** (`make_predictor` +
+  `evaluate_predictor`) so every approach — including PPM — flows through one code path. The streaming
+  view shows the global (escape base) vs. combined (PPM) distribution and the reliance gauge.
+- Add a **streaming data-source toggle**: `synthetic` vs. `repeated passage (copy test)`. On the
+  repeated passage, stepping through visibly drives PPM's surprise toward ~0 on the second/third copy
+  while a fixed-order cache stays high — induction, live.
+- Generalize the reliance read-out to any predictor (`local_reliance(history)` = 1 − weight on the
+  global escape), so the gauge is meaningful for PPM too.
+
+**Acceptance**
+- PPM is selectable and renders all three tabs without error (AppTest); on the repeated-passage source
+  the streaming surprise drops across copies for PPM and not for the order-1 cache.
+- No changes to the scoring/predictor *math* in `markov_cache.py` beyond the additive `local_reliance`.
+
+### 3.2 ⬜ Self-tuning PPM escape (safe by default on real text)
+
+**Why.** Naive PPM (`min_order=0`) over-trusts weak within-document low-order counts against a strong
+global model and blows up on prose; long-range PPM is safe but must be hand-configured. We want PPM to
+pick a regime-appropriate escape **automatically**, on held-out data, the way item 2.3 tuned the cache
+weight — removing the footgun without manual knobs.
+
+**Tasks**
+- Add `tune_ppm(dev_docs, global_model, *, grid)` that grid-searches the escape configuration
+  (`min_order`, `discount`, `max_order`) on a dev split and returns the best by dev bits/symbol —
+  mirroring item 2.3's honest protocol (tune on dev, refit/evaluate on test).
+- `demo_ppm_tuned.py`: show held-out tuning **auto-selects** the regime: `min_order≈0` on the copy test
+  (keeps full copy power), `min_order≈global order` on real prose (neutral, no blow-up), low on the
+  synthetic source — all without hand-setting anything.
+
+**Acceptance (honest).**
+- Tuned PPM is **never worse than the global** on real text (the naive-PPM blow-up is gone) and
+  **retains the copy win** on the copy test — selection is automatic.
+- We do *not* claim tuned PPM beats the global on ordinary prose: there is little exploitable local
+  structure there (the item-2.1 finding). The deliverable is **safety + regime-adaptivity**, reported
+  honestly.
+
+---
+
 ## 3. Suggested milestones
 
 | Milestone | Contents | Exit criterion |
@@ -354,6 +415,8 @@ a *fixed-order* cache: it must pick one order and thereby trade specificity agai
 | **M4 — GUI demo** | 2.4 | ✅ Streamlit app: knobs + warm-up curve + streaming view + sweeps; verified via AppTest |
 | **M5 — Generator** | 2.5 | ✅ Caller-configurable predictor seam; text generation + predictive-text suggestion |
 | **M6 — Stage 2 (PPM)** | 2.6 | ✅ PPM copies verbatim spans to ~0 bits order-free; discovers the order; honest on prose |
+| **M7 — PPM in the GUI** | 3.1 | ✅ PPM selectable; repeated-passage streaming drives surprise 4.15→0.00 across copies |
+| **M8 — Self-tuning PPM** | 3.2 | Held-out tuning auto-picks the escape; safe on prose, keeps the copy win |
 
 ---
 

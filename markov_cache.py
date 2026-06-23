@@ -313,6 +313,17 @@ class CachePredictor:
         if self.cache is not None:
             self.cache = MarkovCounts(self.cache_order, self.V)
 
+    def local_reliance(self, history):
+        """Weight this prediction places on the local cache vs. the global model,
+        in [0, 1] -- 'how much is the model trusting context right now.'"""
+        if self.cache is None:
+            return 0.0
+        arr = self.cache.raw_counts(history)
+        n = 0.0 if arr is None else float(arr.sum())
+        if n == 0:
+            return 0.0
+        return (1.0 - self.weight) if self.method == "linear" else n / (n + self.weight)
+
 
 class PpmPredictor:
     """Variable-order local predictor built ONLINE from the current sequence:
@@ -380,6 +391,23 @@ class PpmPredictor:
         self.levels = [MarkovCounts(o, self.V)
                        for o in range(self.min_order, self.max_order + 1)]
 
+    def local_reliance(self, history):
+        """Weight on the local (variable-order) model vs. the global escape base, in
+        [0, 1]. The mass reaching the global base is the product of the per-level
+        escape factors, so local reliance = 1 - that product. On a verbatim copy the
+        long match has escape ~0, so reliance -> 1 (the model is copying)."""
+        global_weight = 1.0
+        for level in self.levels:
+            arr = level.raw_counts(history)
+            if arr is None:
+                continue
+            N = arr.sum()
+            if N == 0:
+                continue
+            order_mass = (np.maximum(arr - self.discount, 0.0) / N).sum()
+            global_weight *= (1.0 - order_mass)        # this level's escape factor
+        return 1.0 - global_weight
+
 
 def make_predictor(global_model, *, approach="dirichlet", cache_order=1,
                    weight=1.0, g_alpha=0.1, ppm_min_order=0, ppm_discount=0.75):
@@ -424,17 +452,21 @@ def suggest(predictor, history, k=3):
     return [(int(i), float(p[i])) for i in top]
 
 
-def evaluate_predictor(test_docs, predictor, *, n_buckets=8):
+def evaluate_predictor(test_docs, predictor, *, n_buckets=8, reliance=False):
     """Prequential bits/symbol for ANY Predictor (.dist/.observe/.reset). Resets the
     predictor at the start of each document, scores each symbol, then observes it.
 
     The additive, approach-agnostic counterpart to `evaluate` (which stays as-is for
     the fixed-order cache). For a CachePredictor it reproduces `evaluate` exactly; for
-    a PpmPredictor it scores PPM with no other code change. Returns
-    (overall_bits_per_symbol, per_position_curve)."""
+    a PpmPredictor it scores PPM with no other code change.
+
+    Returns (overall_bits_per_symbol, per_position_bits). With reliance=True also
+    returns a third array: the per-position mean `local_reliance` (works for any
+    predictor, including PPM)."""
     total_bits, total_n = 0.0, 0
     bb = np.zeros(n_buckets)
     bn = np.zeros(n_buckets)
+    rb = np.zeros(n_buckets) if reliance else None
     for seq in test_docs:
         predictor.reset()
         L = len(seq)
@@ -445,5 +477,10 @@ def evaluate_predictor(test_docs, predictor, *, n_buckets=8):
             b = min(n_buckets - 1, int(t * n_buckets / L))
             bb[b] += bits; bn[b] += 1
             total_bits += bits; total_n += 1
+            if reliance:
+                rb[b] += predictor.local_reliance(hist)
             predictor.observe(hist, sym)
-    return total_bits / total_n, bb / np.maximum(bn, 1)
+    curve = bb / np.maximum(bn, 1)
+    if reliance:
+        return total_bits / total_n, curve, rb / np.maximum(bn, 1)
+    return total_bits / total_n, curve
