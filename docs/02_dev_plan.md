@@ -18,8 +18,14 @@ markov_cache.py        # reusable, text-agnostic core library
   ├─ predictive dists     global_dist (add-alpha), combine_linear, combine_dirichlet
   └─ evaluate             prequential bits/symbol, overall + per-position buckets
 
-demo_stage1.py             # driver: 3 experiments + figure
+demo_stage1.py             # driver: 3 experiments + figure (synthetic source)
 results/stage1_results.png # warm-up curve, burstiness sweep, order sweep
+
+text_adapter.py            # thin token<->id adapter (char/word); keeps core text-agnostic
+fetch_corpus.py            # download + clean a public-domain Gutenberg book into data/
+demo_stage2_realtext.py    # item 2.1 driver: real-text regime map + figure
+results/stage2_realtext.png
+
 gui_app.py                 # (planned, item 2.4) Streamlit interactive demo
 ```
 
@@ -80,11 +86,22 @@ order-1 cache is the sweet spot; gain tracks `pi_ctx`).
 > the real-text source from 2.1, and is designed so PPM can later drop in as one more selectable
 > method without GUI rework.
 
-### 2.1 🔜 Stress-test on real tokenized text  *(NEXT)*
+### 2.1 ✅ Stress-test on real tokenized text  *(done)*
 
 **Why now.** Stage 1 lives in a friendly regime (small `V`, long documents, strong local structure).
 Real text is the opposite: large vocabulary, sparse repetition, weaker and messier local structure.
 We need to know how much of the stage-1 story survives contact with reality before adding complexity.
+
+**Result (see [04_realtext_results.md](04_realtext_results.md)).** Built on *Pride and Prejudice*
+(Gutenberg #1342) via `text_adapter.py` (token↔id, round-trip tested) + `fetch_corpus.py`; core
+library untouched. Headline: **the fixed-order cache is marginal-to-harmful on real prose.** With the
+stage-1 default weight `a=1` it *hurts* in both regimes (char −0.357, word −0.456 bits/symbol); even
+oracle-tuned the gain is ≤0.03 bits — versus stage 1's +1.06. There is **no warm-up curve**, and the
+bottleneck is **weak within-window burstiness vs. a now-strong global model**, not sparsity alone
+(char-level repeats contexts plenty and still gains nothing). The stage-1 `pi_ctx` burstiness sweep is
+replaced by a **trust sweep** over Dirichlet `a`, exposing that the gain is dominated by `a`, not the
+data. This flat, marginal result is exactly the empirical gap PPM (item 2.5) must close. Artifacts:
+`demo_stage2_realtext.py`, `results/stage2_realtext.png`.
 
 **Tasks**
 - Choose a tokenization and a corpus. Start with **character-level** (small `V`, contexts repeat —
@@ -97,18 +114,20 @@ We need to know how much of the stage-1 story survives contact with reality befo
   setup that PPM (item 2.5) must beat.
 
 **Acceptance criteria**
-- Character-level: cache produces a positive, reproducible bits/symbol reduction over global-only,
-  with a visible warm-up curve.
-- Word-level: report the result honestly even if the gain is small or negative; identify whether the
-  bottleneck is sparsity (contexts don't repeat) or weak burstiness.
-- A short written "regime map": when does the fixed-order cache help, and when does it not?
+- ~~Character-level: cache produces a positive, reproducible bits/symbol reduction over global-only,
+  with a visible warm-up curve.~~ *Falsified, and recorded as the result*: the reduction is marginal
+  (+0.004, oracle-tuned) and there is **no** warm-up curve. We report this honestly rather than tuning
+  it into looking good.
+- ✅ Word-level: reported honestly (gain negative at `a=1`, marginal when tuned); bottleneck identified
+  as weak burstiness against a strong global baseline (aggravated at `a=1` by over-trusting the cache).
+- ✅ A short written "regime map" — [04_realtext_results.md](04_realtext_results.md).
 
 **Risks / notes**
 - Large `V` makes order-1 contexts sparse; expect the unigram cache to do most of the work here,
   mirroring the historical cache-model literature.
 - The current `global_dist` backs off only to uniform; on large `V` this is weak (see 2.2).
 
-### 2.2 ⬜ Robust global smoothing / back-off for large vocabularies
+### 2.2 🔜 Robust global smoothing / back-off for large vocabularies  *(NEXT)*
 
 **Why.** Add-$\alpha$-to-uniform is fine for `V = 12` but a poor global baseline for real word-level
 vocabularies, which would unfairly flatter the cache. We want the global model to be a *strong*
@@ -229,7 +248,7 @@ a **variable-order** local model.
 | Milestone | Contents | Exit criterion |
 |---|---|---|
 | **M1 — Stage 1 (done)** | 1.1–1.6 | Three experiments reproduce; figure generated |
-| **M2 — Real text** | 2.1 (+ 2.2 if needed) | Regime map written; char-level gain confirmed |
+| **M2 — Real text** | 2.1 (+ 2.2 if needed) | ✅ Regime map written; cache shown marginal-to-harmful on real prose |
 | **M3 — Tuning** | 2.3 | Context-reliance plot; tuned weights |
 | **M4 — GUI demo** | 2.4 | Streamlit app: live warm-up curve + streaming view; lessons reproduce interactively |
 | **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |

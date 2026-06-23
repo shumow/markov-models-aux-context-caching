@@ -32,8 +32,11 @@ The demo prints three blocks of results and writes the figure to
 | Path | What it is |
 |---|---|
 | `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, predictive distributions, combiners, prequential `evaluate`. Operates on sequences of integer symbols, so any tokenizer can feed it. |
-| `demo_stage1.py` | Stage-1 driver: the three experiments + the 3-panel figure. |
-| `results/` | Generated figures (the committed `stage1_results.png` is the reference). |
+| `demo_stage1.py` | Stage-1 driver (synthetic source): the three experiments + the 3-panel figure. |
+| `text_adapter.py` | Thin token↔id adapter (char/word) so real text can feed the core, which stays text-agnostic. |
+| `fetch_corpus.py` | Downloads + cleans a public-domain Gutenberg book into `data/` (gitignored) on first use. |
+| `demo_stage2_realtext.py` | Stage-2.1 driver: the real-text regime map + figure. |
+| `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
 ## Documentation
@@ -41,16 +44,22 @@ The demo prints three blocks of results and writes the figure to
 - [docs/01_theory.md](docs/01_theory.md) — the theory and the LLM analogy (pedagogical write-up).
 - [docs/02_dev_plan.md](docs/02_dev_plan.md) — staged development plan and status.
 - [docs/03_tutorial.md](docs/03_tutorial.md) — how to run, read the output, turn the knobs, and feed in your own sequences.
+- [docs/04_realtext_results.md](docs/04_realtext_results.md) — stage-2.1 regime map: what survives contact with real text (spoiler: not much, and why that motivates PPM).
 
 ## Project status
 
 **Stage 1 (done):** global+cache on a synthetic source — warm-up curve,
 burstiness sweep, cache-order sweep, all reproducing the documented numbers.
 
+**Stage 2.1 (done):** real-text stress test (`python3 demo_stage2_realtext.py`).
+The honest finding — the fixed-order cache is marginal-to-harmful on real prose
+(it *hurts* at the stage-1 default weight; ≤0.03 bits even oracle-tuned) — sharpens
+the case for PPM. See [docs/04_realtext_results.md](docs/04_realtext_results.md).
+
 **Next up (see [docs/02_dev_plan.md](docs/02_dev_plan.md)):**
 
-1. Stress-test on real tokenized text (character- then word-level). *(immediate next)*
-2. Robust global smoothing / back-off for large vocabularies.
+1. ~~Stress-test on real tokenized text.~~ ✅ done
+2. Robust global smoothing / back-off for large vocabularies. *(immediate next)*
 3. Adaptive combination weight + a "reliance on context" diagnostic plot.
 4. **Interactive GUI demo (Streamlit)** — turn the knobs live; warm-up curve + a symbol-by-symbol streaming view with a "reliance on context" gauge.
 5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head).

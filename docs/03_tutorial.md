@@ -172,6 +172,11 @@ print(f"global={g:.3f}  linear={lin:.3f}  dirichlet={dir_:.3f}  bits/symbol")
 
 The library only ever sees lists of integers, so any data works once you map it to integer ids.
 
+> **Already wired up:** `text_adapter.py` provides exactly this mapping (`encode_text`,
+> `to_documents`, char/word tokenizers), and `demo_stage2_realtext.py` runs the full real-text
+> regime map on a Project Gutenberg book — see [04_realtext_results.md](04_realtext_results.md).
+> The examples below show the same idea by hand if you want to roll your own.
+
 ### 6.1 Character-level, from a string
 
 ```python
