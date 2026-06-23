@@ -27,6 +27,15 @@ python3 demo_stage1.py
 The demo prints three blocks of results and writes the figure to
 [results/stage1_results.png](results/stage1_results.png). Runtime is a few seconds.
 
+**Interactive demo** — turn the knobs and watch the cache warm up (or fail to):
+
+```bash
+streamlit run gui_app.py
+```
+
+Sidebar knobs + a live regime indicator, and three tabs: warm-up curve, a
+symbol-by-symbol streaming view with a "reliance on context" gauge, and on-demand sweeps.
+
 ## Layout
 
 | Path | What it is |
@@ -38,6 +47,7 @@ The demo prints three blocks of results and writes the figure to
 | `demo_stage2_realtext.py` | Stage-2.1 driver: the real-text regime map + figure. |
 | `demo_smoothing.py` | Stage-2.2 driver: add-α vs Witten-Bell back-off baseline + figure. |
 | `demo_tuning.py` | Stage-2.3 driver: held-out weight tuning + the "reliance on context" diagnostic + figure. |
+| `gui_app.py` | Stage-2.4 interactive Streamlit demo: `streamlit run gui_app.py`. |
 | `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
@@ -67,13 +77,17 @@ diagnostic (`python3 demo_tuning.py`). Tuned weights beat the stage-1 hand-set
 values, and the reliance curve **climbs to ~0.86 on the synthetic source but stays
 ~0.01 on real text** — the model learns to trust context exactly when it pays off.
 
+**Stage 2.4 (done):** interactive Streamlit demo (`streamlit run gui_app.py`) —
+knobs + regime indicator, a live warm-up/reliance curve, a symbol-by-symbol
+streaming view, and on-demand sweeps. Pure view layer over the core library.
+
 **Next up (see [docs/02_dev_plan.md](docs/02_dev_plan.md)):**
 
 1. ~~Stress-test on real tokenized text.~~ ✅ done
 2. ~~Robust global smoothing / back-off for large vocabularies.~~ ✅ done
 3. ~~Adaptive combination weight + a "reliance on context" diagnostic plot.~~ ✅ done
-4. **Interactive GUI demo (Streamlit)** — turn the knobs live; warm-up curve + a symbol-by-symbol streaming view with a "reliance on context" gauge. *(immediate next)*
-5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head).
+4. ~~Interactive GUI demo (Streamlit).~~ ✅ done
+5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head). *(immediate next, and final)*
 
 ## Design invariants (preserve across future work)
 

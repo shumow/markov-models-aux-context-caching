@@ -38,6 +38,21 @@ python3 demo_stage1.py
 It prints three blocks of results to the terminal and writes `results/stage1_results.png`.
 Runtime is a few seconds.
 
+### 2.1 The interactive demo
+
+Prefer to turn the knobs by hand? Install Streamlit (`pip install streamlit`, or it comes with
+`requirements.txt`) and run:
+
+```bash
+streamlit run gui_app.py
+```
+
+It opens in your browser with sidebar knobs (`V`, orders, `pi_ctx`, `doc_len`, combination method,
+`λ`/`a`, …) and a live `L/V` regime indicator, plus three tabs: the **warm-up curve** (bits/symbol
+and reliance vs. position), a **streaming view** that steps a single document symbol-by-symbol
+showing the global/cache/combined distributions and a "reliance on context" gauge, and on-demand
+**sweeps**. Drag `pi_ctx` to 0, or push `V` up and `doc_len` down, and watch the cache stop helping.
+
 ---
 
 ## 3. What you should see

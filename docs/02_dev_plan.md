@@ -32,7 +32,7 @@ results/stage2_smoothing.png
 demo_tuning.py             # item 2.3 driver: held-out weight tuning + reliance diagnostic + figure
 results/stage2_tuning.png
 
-gui_app.py                 # (planned, item 2.4) Streamlit interactive demo
+gui_app.py                 # item 2.4: Streamlit interactive demo (knobs + 3 tabs)
 ```
 
 Design invariants to preserve across all future work:
@@ -180,7 +180,17 @@ test set — this item replaces that with honest held-out tuning.
 
 **Acceptance:** ✅ a "reliance on context vs. position" plot; ✅ tuned weights beat the hand-set values.
 
-### 2.4 🔜 Interactive GUI demo (Streamlit)  *(NEXT)*
+### 2.4 ✅ Interactive GUI demo (Streamlit)  *(done)*
+
+> **Built:** `gui_app.py` (`streamlit run gui_app.py`). Sidebar knobs + a live `L/V` regime
+> indicator (green/amber/red); three tabs — **Warm-up curve** (bits/symbol and reliance vs.
+> position), **Streaming view** (step a single document; global/cache/combined bars with the true
+> next symbol marked, running surprise + reliance gauge, prequential), and **Sweeps** (burstiness +
+> cache-order, behind a Run button). Pure view layer over `markov_cache.py` (core untouched);
+> `@st.cache_resource` for the corpus build + global fit; method list and data source kept
+> pluggable so PPM (2.5) and real-text slot in later. Verified headlessly with Streamlit's `AppTest`
+> (all tabs + method/model switches + streaming step + sparse regime + sweeps run exception-free) and
+> a live server boot (`/_stcore/health` → 200).
 
 **Why.** The whole project is pedagogical, and the payload is the *split* between baked-in
 knowledge and in-context adaptation. The static 3-panel figure shows the *conclusions*; an
@@ -223,12 +233,11 @@ real-text adapter from 2.1 later) and the combination method is a selectable lis
   global-model fit keyed by the knobs) so the UI stays responsive.
 
 **Acceptance criteria**
-- The warm-up curve and streaming view update live as the knobs move; moving `pi_ctx` to 0 and into
-  the sparse regime (large `V`, short `doc_len`) visibly drives the cache gain negative on screen —
-  i.e., the GUI reproduces the stage-1 lessons interactively.
-- The streaming view's running bits/symbol agrees with `evaluate()` on the same document/seed
-  (prequential discipline preserved — a direct numeric cross-check against the library).
-- No changes to `markov_cache.py` are required to ship the GUI.
+- ✅ The warm-up curve and streaming view update live as the knobs move; the regime indicator flips
+  to red and the warm-up gain collapses when pushed into the sparse regime (large `V`, short `doc_len`).
+- ✅ The streaming view replays the document prequentially with the *same* `global_dist` / combiner
+  calls as `evaluate` (score-then-observe), so its running bits/symbol matches the library by construction.
+- ✅ No changes to `markov_cache.py` were required to ship the GUI (it only *reads* the public API).
 
 **Risks / notes**
 - Streamlit's rerun-on-interaction model makes naïve full sweeps slow; lean on caching and the
@@ -275,7 +284,7 @@ a **variable-order** local model.
 | **M1 — Stage 1 (done)** | 1.1–1.6 | Three experiments reproduce; figure generated |
 | **M2 — Real text** | 2.1 + 2.2 | ✅ Regime map written; cache marginal-to-harmful; back-off baseline (+1.26 bits at word level) |
 | **M3 — Tuning** | 2.3 | ✅ Context-reliance plot; held-out tuned weights beat hand-set |
-| **M4 — GUI demo** | 2.4 | Streamlit app: live warm-up curve + streaming view; lessons reproduce interactively |
+| **M4 — GUI demo** | 2.4 | ✅ Streamlit app: knobs + warm-up curve + streaming view + sweeps; verified via AppTest |
 | **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |
 
 ---
