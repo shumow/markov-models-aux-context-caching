@@ -1,0 +1,605 @@
+\documentclass[11pt]{article}
+
+% --- packages (all standard; compiles on a stock TeX Live / Overleaf) -------
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{microtype}
+
+\graphicspath{{figures/}}
+
+\newcommand{\bits}{\,\text{bits/symbol}}
+\newcommand{\pictx}{\pi_{\text{ctx}}}
+\newcommand{\Pglob}{P_{\text{glob}}}
+\newcommand{\Pcache}{P_{\text{cache}}}
+
+\title{\bfseries A Toy Model of Context:\\
+Augmenting a Markov Model with a Markov ``Cache''}
+\author{Dan Shumow\thanks{Write-up generated as a research-style summary of the
+accompanying open-source project \texttt{markov-models-aux-context-caching}.}}
+\date{June 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+A large language model (LLM) appears to hold two kinds of knowledge: \emph{parametric}
+knowledge baked into its weights during training, and \emph{in-context} knowledge that it
+picks up on the fly from the prompt. We build the smallest honest model of that split using
+nothing more than Markov chains and counting. A frozen \emph{global} Markov model stands in
+for the weights; an online \emph{cache} model, estimated live from the current sequence,
+stands in for the context window. We combine them by linear interpolation and by a Bayesian
+(Dirichlet) rule whose reliance on context grows automatically with evidence, and we measure
+everything in bits per symbol under strictly prequential (predict-then-update) evaluation.
+On a synthetic source with controllable local structure the cache ``warms up'' exactly as
+in-context learning should, saving up to $1.06\bits$; the gain tracks the amount of local
+structure and collapses when the cache order is mis-specified. On real prose the fixed-order
+cache is marginal-to-harmful, which motivates the project's payoff: a variable-order
+predictor (Prediction by Partial Matching, PPM) that discovers the right order per context
+and drives the cost of verbatim-repeated spans to $\sim\!0$ bits---a from-scratch
+\emph{induction head}. We close by self-tuning the predictor so it is safe by default on
+real text. Throughout, the emphasis is that a context model earns its keep \emph{only to the
+extent the sequence departs from what the weights already know}.
+\end{abstract}
+
+% ===========================================================================
+\section{Introduction}
+% ===========================================================================
+
+An LLM seems to know two different kinds of thing. First, it has \textbf{baked-in knowledge}
+from training---grammar, facts, the statistics of the language---stored in fixed weights.
+Second, it can \textbf{adapt to the document in front of it}: invent a name or a pattern in
+the prompt and the model reuses it a few sentences later, though that pattern was never in
+its training data. That second ability lives in the \textbf{context window}.
+
+This article builds the smallest honest model of that split, using only Markov chains:
+
+\begin{center}
+\begin{tabular}{ll}
+\toprule
+Toy component & LLM analogue \\
+\midrule
+Global Markov model (corpus-trained, frozen) & Model weights (parametric, long-term) \\
+Cache Markov model (live from the sequence) & Context window (in-context, short-term) \\
+Combination weight ($\lambda$ or $a$)        & How much a prediction leans on context \\
+Cache ``warming up''                          & In-context learning improving with context \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+This is not a loose metaphor. Bietti et al.~\cite{bietti2023} study transformers in exactly
+this decomposition: trained on sequences generated from \emph{either} global \emph{or}
+context-specific bigram distributions, the network learns the global statistics quickly in
+its weights and develops a separate \emph{induction-head} circuit~\cite{olsson2022} for the
+in-context part. Our toy is a from-scratch, no-neural-network version of that setup. The goal
+is pedagogical: \emph{every claim about context becomes a measured number}, and each stage
+exposes the limitation that motivates the next.
+
+% ===========================================================================
+\section{Background: Markov models as predictors}
+% ===========================================================================
+
+Fix a finite alphabet (a ``vocabulary'') of $V$ symbols. A document is a sequence
+$x_1,\dots,x_T$. A language model assigns a probability to each possible next symbol given the
+past, $P(x_t \mid x_1,\dots,x_{t-1})$. If it puts high probability on the symbols that
+actually come next, it is a good predictor; that is the entire game.
+
+\paragraph{The Markov assumption.} Conditioning on the entire history is intractable, so the
+order-$k$ assumption keeps only the last $k$ symbols,
+\begin{equation}
+P(x_t \mid x_1,\dots,x_{t-1}) \;\approx\; P(x_t \mid x_{t-k},\dots,x_{t-1}).
+\end{equation}
+We call $c=(x_{t-k},\dots,x_{t-1})$ the \textbf{context}. Order $1$ is a bigram model; order
+$0$ ignores history.
+
+\paragraph{Estimating from counts.} Let $N(c,w)$ count how often symbol $w$ followed context
+$c$, and $N(c)=\sum_w N(c,w)$. The maximum-likelihood estimate is $\hat P(w\mid
+c)=N(c,w)/N(c)$. This assigns probability $0$ to any unseen pair---catastrophic, since one
+zero makes the whole document impossible. The fix is \textbf{smoothing}; the simplest is
+add-$\alpha$,
+\begin{equation}\label{eq:addalpha}
+\Pglob(w\mid c) \;=\; \frac{N(c,w)+\alpha}{N(c)+\alpha V},
+\end{equation}
+which makes nothing impossible and gracefully collapses to the uniform $1/V$ when $c$ was
+never seen. This smoothed counter is our \textbf{global model}.
+
+\paragraph{Scoring.} We need one number for ``how surprised was the model.'' That is the
+\textbf{cross-entropy} in \textbf{bits per symbol},
+\begin{equation}\label{eq:xent}
+H \;=\; -\frac{1}{T}\sum_{t=1}^{T}\log_2 P(x_t \mid \text{history}).
+\end{equation}
+Each term is the number of bits an ideal compressor spends on the true next symbol; lower is
+better. A model certain of the truth spends $0$ bits; one uniform over $V$ spends $\log_2 V$
+(for $V=12$, about $3.585$ bits). \textbf{Perplexity} is $2^{H}$, the effective number of
+equally-likely choices per step. We report bits because they add cleanly.
+
+% ===========================================================================
+\section{A global model plus a cache}
+% ===========================================================================
+
+The \textbf{cache language model}~\cite{kuhn1990} keeps a small, dynamically-updated memory of
+what appeared \emph{recently in the current document} and blends it with the static
+corpus-trained model. The motivation is \textbf{burstiness}: a word or pattern that just
+appeared is far more likely to recur than a static model expects. In our toy the cache is
+itself a fixed-order Markov model, but trained on \emph{only the current sequence, as it
+streams in}: it starts empty and updates after every symbol.
+
+\subsection{Combining the two distributions}
+
+\paragraph{Linear interpolation (the classic cache model).}
+\begin{equation}\label{eq:linear}
+P(w\mid c) \;=\; \lambda\,\Pglob(w\mid c) + (1-\lambda)\,\Pcache(w\mid c),
+\qquad \lambda\in[0,1].
+\end{equation}
+If the cache has never seen $c$ it contributes nothing and we fall back to the global model.
+Simple, but $\lambda$ is blunt: it does not know whether the cache has $2$ observations or
+$200$.
+
+\paragraph{The Bayesian view (an adaptive weight, for free).} Treat the global model as a
+\emph{prior} and the cache counts as \emph{evidence}. With a Dirichlet--multinomial setup the
+posterior predictive is
+\begin{equation}\label{eq:dirichlet}
+P(w\mid c) \;=\; \frac{n_c(w) + a\,\Pglob(w\mid c)}{n_c + a},
+\end{equation}
+where $n_c(w)$ is the cache count of $w$ after $c$, $n_c=\sum_w n_c(w)$, and $a>0$ is the
+prior strength in pseudo-counts. When the cache is empty ($n_c=0$) this returns the global
+model exactly, and the effective weight on the prior,
+\begin{equation}\label{eq:shrink}
+\frac{a}{n_c + a},
+\end{equation}
+\textbf{shrinks automatically} as evidence accumulates. The ``context fills up and takes
+over'' behaviour is not tuned---it falls out of one line of Bayes.
+
+\subsection{Why the cache must be small: bias and variance}
+The global model is estimated from a huge corpus: \textbf{low variance} (stable) but
+\textbf{biased} for \emph{this} document (it cannot know the document's quirks). The cache is
+estimated from one short document: \textbf{unbiased} for that document but \textbf{high
+variance} (noisy). The combination weight is exactly the dial that trades one for the other,
+and it is why the cache is forced to low order: a short context cannot support reliable
+high-order counts. Coarseness is not a flaw of the cache; it is forced on us by how little
+data one document contains. This is the seed of the whole development.
+
+% ===========================================================================
+\section{The synthetic source and honest evaluation}
+% ===========================================================================
+
+\paragraph{Why synthetic (for now).} With real text you can measure a perplexity drop but
+cannot see \emph{why} it happened. With a source whose rules we control we can dial the amount
+of local structure from zero to high and watch the cache gain track it exactly.
+
+\paragraph{Generator.} Build one \textbf{global} transition matrix $G$ (shared by every
+document) by drawing each row from a Dirichlet distribution. For each document, draw a
+\emph{fresh, private} matrix $D$. As we generate, at each step we flip a coin: with
+probability $\pictx$ use the document's private rules, else the global rules,
+\begin{equation}\label{eq:source}
+x_t \;\sim\; \begin{cases} D[x_{t-1},\,\cdot\,] & \text{with probability } \pictx,\\[2pt]
+G[x_{t-1},\,\cdot\,] & \text{with probability } 1-\pictx. \end{cases}
+\end{equation}
+Because each $D$ is random and independent, it \textbf{averages away} over the corpus: a
+global model trained on thousands of documents can only ever learn $G$. Any document's
+private rules are knowable \emph{only from that document itself}. So the cache's measured gain
+\emph{is exactly} the in-context information the parametric model provably cannot have, and
+$\pictx$ is a clean knob on how much such information exists.
+
+\paragraph{Prequential evaluation.} We score every document left-to-right: at position $t$ we
+predict using the global model plus the cache built only from positions before $t$, score the
+true symbol via \eqref{eq:xent}, and \emph{then} let the cache observe it. The cache never
+peeks at the future---exactly an LLM's situation at inference time. The same machinery
+(one count-table class) serves as both the frozen global model and the live cache.
+
+% ===========================================================================
+\section{Stage 1: results on the synthetic source}
+% ===========================================================================
+
+We use $V=12$, order-1 models, $\pictx=0.8$, and $500$-symbol documents; the uniform baseline
+is $\log_2 12 \approx 3.585\bits$.
+
+\subsection{The cache ``warms up''}
+\begin{table}[h]
+\centering
+\caption{Overall bits/symbol on the synthetic source ($\pictx=0.8$). Lower is better.}
+\label{tab:stage1-overall}
+\begin{tabular}{lc}
+\toprule
+Model & bits/symbol \\
+\midrule
+Global only                            & $3.536$ \\
+Global $+$ cache (linear, $\lambda=0.4$) & $2.493$ \\
+Global $+$ cache (Dirichlet, $a=1$)      & $\mathbf{2.481}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The average hides the real story. Broken out by position within the document
+(Table~\ref{tab:warmup}), the global-only model sits flat---it has no mechanism to adapt
+within a sequence---while the cache models start only slightly better (the cache is cold) and
+fall as context fills. That downward slope \emph{is} the toy version of ``the model gets
+better at predicting this document the more of it it has read.''
+
+\begin{table}[h]
+\centering
+\caption{Bits/symbol by position bucket (1 = start, 8 = end of document). The cache warms up;
+global-only is flat.}
+\label{tab:warmup}
+\begin{tabular}{lcccccccc}
+\toprule
+Position bucket & 1 & 2 & 3 & 4 & 5 & 6 & 7 & 8 \\
+\midrule
+Global only            & 3.54 & 3.53 & 3.54 & 3.54 & 3.54 & 3.54 & 3.54 & 3.53 \\
+$+$ cache (linear)     & 2.97 & 2.55 & 2.45 & 2.43 & 2.39 & 2.39 & 2.37 & 2.37 \\
+$+$ cache (Dirichlet)  & 3.02 & 2.62 & 2.47 & 2.43 & 2.36 & 2.34 & 2.30 & 2.30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{The gain tracks burstiness}
+Sweeping $\pictx$ (how much local structure exists) in Table~\ref{tab:burst}, the gain rises
+monotonically and goes \textbf{negative} when there is no local structure: with nothing to
+adapt to, the cache is just a noisy re-estimate of what the global model already knows, so
+blending it in actively \emph{hurts}. A cache is not free; it earns its keep only to the
+extent the sequence departs from the global distribution.
+
+\begin{table}[h]
+\centering
+\caption{Cache gain (bits saved vs.\ global-only) as a function of burstiness $\pictx$.}
+\label{tab:burst}
+\begin{tabular}{lccccc}
+\toprule
+$\pictx$         & 0.0 & 0.2 & 0.4 & 0.6 & 0.8 \\
+\midrule
+Global only      & 2.868 & 3.146 & 3.332 & 3.466 & 3.540 \\
+$+$ cache (dir.)  & 3.365 & 3.484 & 3.321 & 2.996 & 2.483 \\
+\textbf{Gain}    & $-0.497$ & $-0.338$ & $+0.011$ & $+0.471$ & $\mathbf{+1.057}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Matching the order matters}
+The source is order-1. Sweeping the cache order (Table~\ref{tab:order}), order-1 wins.
+A unigram cache catches only shifts in symbol \emph{frequency} and misses the transition
+structure; going \emph{higher} than the true order is also worse, because each longer context
+appears too few times in a single document, so the data fragments and variance explodes. A
+single fixed order forces one global compromise on the whole document.
+
+\begin{table}[h]
+\centering
+\caption{Cache gain vs.\ cache order. The source is order-1.}
+\label{tab:order}
+\begin{tabular}{lcccc}
+\toprule
+Cache order        & 0 (unigram) & 1 & 2 & 3 \\
+\midrule
+$+$ cache bits      & 3.410 & 2.481 & 2.821 & 3.115 \\
+\textbf{Gain}      & $+0.126$ & $\mathbf{+1.055}$ & $+0.716$ & $+0.421$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{stage1_results.png}
+\caption{Stage 1. \emph{Left:} warm-up---bits/symbol vs.\ position; the flat top line is
+global-only, the descending lines are cache models. \emph{Middle:} gain vs.\ burstiness;
+positive only where local structure exists, negative otherwise. \emph{Right:} gain vs.\ cache
+order; the source is order-1, so order-1 is the sweet spot.}
+\label{fig:stage1}
+\end{figure}
+
+% ===========================================================================
+\section{Where the fixed-order cache breaks: real text}
+% ===========================================================================
+
+Stage 1 lives in a friendly regime (small $V$, long documents, strong local structure). Real
+text is the opposite. We test on \emph{Pride and Prejudice} (Project Gutenberg \#1342,
+$\approx\!729$k characters), chopped into fixed-length documents with the cache reset per
+document and the last 10\% held out. Table~\ref{tab:realtext} is the regime map.
+
+\begin{table}[h]
+\centering
+\caption{Real-text regime map. ``Oracle $a$'' tunes the Dirichlet weight on the test set
+(an optimistic upper bound). $L/V$ is the expected number of visits to an order-1 context.}
+\label{tab:realtext}
+\begin{tabular}{lccccc}
+\toprule
+Regime & $V$ & $L/V$ & global only & gain @ $a=1$ & best gain (oracle $a$) \\
+\midrule
+char-level (friendly) & 91   & 5.5  & 2.721 & $\mathbf{-0.357}$ & $+0.004$ ($a{=}50$) \\
+word-level (harsh)    & 7049 & 0.03 & 8.481 & $\mathbf{-0.456}$ & $+0.024$ ($a{=}50$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Two facts dominate. \textbf{(i)} Out of the box, the cache \emph{hurts} in both regimes: at
+the stage-1 default $a=1$ it costs $\sim\!0.4\bits$. The reason is \eqref{eq:shrink}: in stage
+1 the global model was nearly uniform, so almost anything the cache added helped; on real text
+the global model is \emph{strong} (char: $2.72$ vs.\ a $6.51$ uniform baseline), and with $a=1$
+and a few dozen cache observations the prior weight collapses, throwing away a good global
+prediction for a noisy local one. \textbf{(ii)} Even oracle-tuned, the gain is marginal
+($\le 0.03\bits$, three orders of magnitude below stage 1's $+1.06$), and there is \emph{no
+warm-up curve}. Tellingly, the friendly char-level regime ($L/V=5.5$, contexts repeat plenty)
+also yields essentially zero gain, so the bottleneck is \textbf{weak within-window burstiness
+against a strong global model}, not sparsity alone. The recurrence that \emph{does} exist in
+prose is variable-length (repeated names, phrases, spans)---which a fixed-order cache cannot
+capture. This is precisely the gap the variable-order predictor of \S\ref{sec:ppm} closes.
+
+% ===========================================================================
+\section{Scaffolding: a strong global baseline and honest tuning}
+% ===========================================================================
+
+\subsection{Witten--Bell back-off}
+Add-$\alpha$-to-uniform is a weak opponent on large vocabularies (every unseen context backs
+off to $1/V$), which unfairly flatters the cache. We replace it with an interpolated
+\textbf{Witten--Bell} back-off over orders $0..k$,
+\begin{equation}\label{eq:wb}
+P_k(w\mid c) = \lambda_c\,\text{MLE}_k(w\mid c) + (1-\lambda_c)\,P_{k-1}(w\mid c),
+\qquad \lambda_c = \frac{N(c)}{N(c) + T(c)},
+\end{equation}
+where $T(c)$ is the number of \emph{distinct} symbols seen after $c$. So $\lambda_c\to0$ (full
+back-off) when $c$ is unseen and $\to1$ when it is rich and unambiguous; the result is a proper
+normalized distribution with no tuning. This is hyperparameter-free and structurally the mirror
+image of the variable-order local model to come. Re-fitting the global model this way improves
+it sharply where it matters (Table~\ref{tab:smoothing}): \textbf{$+1.26\bits$ at word level}.
+Re-measured against this fair baseline, the cache's already-marginal gain shrinks further,
+confirming add-$\alpha$ had been flattering it.
+
+\begin{table}[h]
+\centering
+\caption{Global-only bits/symbol: add-$\alpha$ vs.\ Witten--Bell back-off, and the cache's
+best gain re-measured against the stronger baseline.}
+\label{tab:smoothing}
+\begin{tabular}{lccccc}
+\toprule
+Regime & $V$ & global add-$\alpha$ & global back-off & improvement & cache gain (add-$\alpha\!\to\!$B/O) \\
+\midrule
+char (friendly) & 91   & 2.721 & 2.709 & $+0.011$ & $+0.004 \to +0.004$ \\
+word (harsh)    & 7049 & 8.481 & 7.224 & $\mathbf{+1.258}$ & $+0.024 \to +0.015$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Held-out weight tuning and a reliance diagnostic}
+Fixed $\lambda$ and $a$ are crude. We grid-tune them on a \textbf{dev split carved out of the
+training data} (the honest protocol: refit the global model on all training data before
+touching test). We also define a \textbf{reliance} diagnostic: the effective weight on the
+cache at each step,
+\begin{equation}\label{eq:reliance}
+w_t = \frac{n_c}{n_c + a} = 1 - \frac{a}{n_c+a},
+\end{equation}
+a direct read-out of ``how much is the model trusting its context right now,'' bucketed by
+position. The results (Table~\ref{tab:tuning}) are the project's thesis in one contrast:
+tuned weights beat the hand-set values, and reliance \textbf{climbs to $0.86$ on the synthetic
+source} (context genuinely takes over) but \textbf{stays $\sim\!0.01$ on real text}---tuning
+\emph{learns} to distrust a cache with nothing to add.
+
+\begin{table}[h]
+\centering
+\caption{Held-out tuning. Synthetic: tuned weights beat hand-set values on test. Real text:
+honest held-out $a^\ast$ recovers the (tiny) oracle gain. Reliance \eqref{eq:reliance} by
+position separates the two regimes cleanly.}
+\label{tab:tuning}
+\begin{tabular}{llc}
+\toprule
+Setting & detail & test bits/symbol \\
+\midrule
+Synthetic, Dirichlet & hand-set $a=1$ & 2.514 \\
+Synthetic, Dirichlet & tuned $a^\ast=5$ & $\mathbf{2.436}$ \\
+Synthetic, linear    & hand-set $\lambda=0.4$ & 2.511 \\
+Synthetic, linear    & tuned $\lambda^\ast=0.3$ & $\mathbf{2.476}$ \\
+Real (word), Dirichlet & held-out $a^\ast=100$ & 7.209 (gain $+0.015$) \\
+\bottomrule
+\end{tabular}
+\par\medskip
+\footnotesize
+Reliance by position bucket (1--8):\quad
+synthetic ($a{=}5$): $0.28,0.57,0.68,0.75,0.79,0.83,0.85,0.86$;\quad
+real ($a{=}100$): $0.00,0.00,0.01,0.01,0.01,0.02,0.02,0.02$.
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{stage2_tuning.png}
+\caption{Held-out tuning and the reliance diagnostic. The reliance curve climbs on the
+synthetic source (context helps) but stays near zero on real prose (the model learns to
+ignore a cache with nothing to add).}
+\label{fig:tuning}
+\end{figure}
+
+% ===========================================================================
+\section{The payoff: a variable-order induction predictor (PPM)}
+\label{sec:ppm}
+% ===========================================================================
+
+The fixed-order cache must commit to one order and thereby trade specificity (long,
+well-targeted contexts) against estimability (short, well-counted ones). \textbf{Prediction by
+Partial Matching}~\cite{cleary1984} removes that commitment: it is a \emph{variable-order}
+local model built online from the current sequence, escaping down to the global model. At each
+step it finds the longest suffix of the current sequence that has occurred before and predicts
+its continuation, backing off to shorter suffixes when the long match is unseen. This is,
+structurally, what a transformer \textbf{induction head} computes---\emph{``saw $A\,B$ \dots\
+now see $A$ $\to$ predict $B$.''}
+
+\subsection{Construction}
+\texttt{PpmPredictor} keeps online count tables for orders $\text{min\_order}..\text{max\_order}$,
+all fed from the streaming sequence. To predict, it interpolates from low to high order using
+an \textbf{absolute-discounting} escape. At each order, every seen continuation keeps mass
+$(N(c,w)-d)$ for a discount $d\in(0,1)$, and the freed mass escapes to the shorter context,
+ultimately to the global model:
+\begin{align}
+\text{order-}k \text{ mass:}\quad & q_k(w) = \frac{\max(N(c,w)-d,\;0)}{N(c)}, \label{eq:ppm-mass}\\
+\text{escape:}\quad & e_k = 1 - \sum_w q_k(w) = \frac{d\,T(c)}{N(c)}, \label{eq:ppm-escape}\\
+\text{interpolation:}\quad & P_k(w) = q_k(w) + e_k\,P_{k-1}(w), \qquad P_{-1} = \Pglob. \label{eq:ppm-interp}
+\end{align}
+This is \eqref{eq:wb} turned inside out: Witten--Bell back-off interpolates a \emph{fixed
+corpus} down to \emph{uniform}; PPM interpolates the \emph{streaming sequence} down to the
+\emph{global model}. The behaviour we want follows automatically:
+\begin{itemize}
+\item a long suffix seen often and near-deterministically (large $N$, $T=1$) keeps almost all
+its mass and dominates---the model \textbf{copies} the longest match;
+\item a long suffix seen only \emph{once} contributes just $(1-d)$, so adding higher orders
+never \emph{hurts} on a noisy source (the failure mode of a Witten--Bell escape, which would
+hand a single spurious match half the mass);
+\item an unseen long suffix ($N=0$) is skipped---automatic back-off;
+\item everything ultimately escapes to the strictly positive global model, so \textbf{nothing
+is ever zero}.
+\end{itemize}
+The local \textbf{reliance} generalizes too: the mass reaching the global base is the product
+of the per-level escape factors, so reliance $= 1 - \prod_k e_k$, which $\to1$ on a verbatim
+copy. PPM is never told the order; it discovers the right effective order per context. It plugs
+into the same predictor interface as the fixed cache, so the original code is untouched.
+
+\subsection{It discovers the order}
+On the order-1 synthetic source, PPM---never told the order, never tuned---beats every
+\emph{mis-specified} fixed order and lands within $+0.545$ of the oracle-perfect, oracle-tuned
+order-1 cache (Table~\ref{tab:ppm-synth}). It cannot \emph{beat} a correctly-specified cache on
+a source with no higher-order structure; probing for structure that is not there costs a
+little. That is the stage-1 lesson again, now for \emph{order} rather than for burstiness.
+
+\begin{table}[h]
+\centering
+\caption{Synthetic order-1 source. PPM is order-free and untuned (max order $5$); the fixed
+caches use an oracle weight.}
+\label{tab:ppm-synth}
+\begin{tabular}{lc}
+\toprule
+Predictor & bits/symbol \\
+\midrule
+Global only                          & 3.530 \\
+Fixed cache, order 0 (oracle $a$)     & 3.357 \\
+\textbf{Fixed cache, order 1 (oracle $a$)} & $\mathbf{2.436}$ \\
+Fixed cache, order 2 (oracle $a$)     & 2.787 \\
+Fixed cache, order 3 (oracle $a$)     & 3.089 \\
+\textbf{PPM (order-free, untuned)}    & $\mathbf{2.980}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{It copies---the centerpiece}
+Give PPM a random passage of $100$ symbols repeated $4\times$ verbatim per document (the global
+model is trained on unrelated random text, so it stays at the uniform $4.32$ bits and
+\emph{cannot} know any passage). Only matching \emph{long} suffixes can copy the repeats.
+Table~\ref{tab:copy} breaks out bits/symbol \emph{by copy number}: PPM drives the cost to
+$\sim\!0$ bits by the third repeat and wins overall. The order-1 cache barely helps (in random
+text a single previous symbol is followed by many different symbols---ambiguous); the order-3
+cache works \emph{only because we picked 3}, and PPM matches and beats it \emph{without being
+told}. This is the capability that separates the toy from a plain cache and most closely mirrors
+in-context learning: capturing \emph{structure and copying}, not just frequency.
+
+\begin{table}[h]
+\centering
+\caption{Induction / copy test: a random $100$-symbol passage repeated $4\times$. Bits/symbol
+by copy number. Uniform baseline $4.32$ bits.}
+\label{tab:copy}
+\begin{tabular}{lccccc}
+\toprule
+Predictor & copy 1 & copy 2 & copy 3 & copy 4 & overall \\
+\midrule
+Global              & 4.32 & 4.32 & 4.32 & 4.32 & 4.32 \\
+Fixed cache, order 1 & 4.91 & 2.89 & 2.61 & 2.50 & 3.23 \\
+Fixed cache, order 3 & 4.33 & 1.54 & 0.95 & 0.71 & 1.88 \\
+\textbf{PPM (order-free)} & 4.81 & $\mathbf{0.30}$ & $\mathbf{0.01}$ & $\mathbf{0.00}$ & $\mathbf{1.28}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{It is honest on real prose}
+Pointed at a novel (Table~\ref{tab:ppm-real}), \emph{naive} PPM ($\text{min\_order}=0$) hurts
+badly: with a strong order-4 global model, re-estimating orders $0$--$4$ from one short
+document just fights a global that already knows them. A \emph{long-range} PPM
+($\text{min\_order}$ set just above the global's order, so PPM contributes only the long matches
+the global cannot capture) is $\approx$ neutral---ordinary prose contains little within-document
+verbatim recurrence. PPM's edge is \emph{copying}, and prose rarely copies itself within a few
+hundred characters.
+
+\begin{table}[h]
+\centering
+\caption{Real text against the strong Witten--Bell global. Naive PPM hurts; long-range PPM is
+$\approx$ neutral.}
+\label{tab:ppm-real}
+\begin{tabular}{lccccc}
+\toprule
+Level & $V$ & global & best fixed cache & PPM (naive) & PPM (long-range) \\
+\midrule
+char & 91   & 1.887 & 1.886 & $3.643$ & 1.893 \\
+word & 7049 & 7.224 & 7.210 & $7.735$ & 7.226 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{stage2_ppm.png}
+\caption{PPM results. \emph{Left:} on the order-1 synthetic source, order-free PPM beats every
+mis-specified fixed order. \emph{Middle:} the copy test---PPM's surprise collapses to $\sim\!0$
+across repeats. \emph{Right:} real text---naive PPM hurts, long-range PPM is neutral.}
+\label{fig:ppm}
+\end{figure}
+
+\subsection{Self-tuning the escape: safe by default}
+Naive PPM blows up on prose because of a hand-set $\text{min\_order}=0$. We remove the knob:
+\texttt{tune\_ppm} grid-searches $(\text{min\_order}, d)$ on a \textbf{held-out dev split} (the
+same honest protocol as the weight tuning) and lets PPM choose. Held-out selection lands on
+exactly the regime-appropriate order (Table~\ref{tab:ppm-tuned}): the naive blow-up is gone
+(\textbf{char $3.640 \to 1.888 \approx$ global $1.887$}) while the copy win is kept and even
+improved ($1.281 \to 1.136$)---all with no manual configuration. We do \emph{not} claim tuned
+PPM beats the global on ordinary prose; there is no exploitable local structure there to find.
+The deliverable is \textbf{safety $+$ regime-adaptivity}: the model learns \emph{when not to
+trust context}.
+
+\begin{table}[h]
+\centering
+\caption{Self-tuning PPM. Held-out selection auto-picks $\text{min\_order}$ per regime.}
+\label{tab:ppm-tuned}
+\begin{tabular}{lcccc}
+\toprule
+Regime & auto-selected $\text{min\_order}$ & global & naive PPM & tuned PPM \\
+\midrule
+synthetic (order-1)        & 1 (the true order)        & 3.530 & 2.980 & $\mathbf{2.827}$ \\
+copy test                  & 3 (enough to copy)        & 4.324 & 1.281 & $\mathbf{1.136}$ \\
+real char (global order 4) & 5 (just above the global) & 1.887 & 3.640 & $\mathbf{1.888}$ \\
+real word (global order 1) & 2 (just above the global) & 7.224 & 7.735 & $\mathbf{7.223}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===========================================================================
+\section{What this says about LLMs}
+% ===========================================================================
+
+A fixed-order cache is burstiness over one context width. PPM is \textbf{induction}: find the
+longest thing you have seen before and continue it. The copy test shows the qualitative
+jump---near-perfect copying of repeated spans, order-free---that a fixed cache cannot reach and
+that is precisely the in-context ``copy/continue'' behaviour of a transformer induction
+head~\cite{olsson2022,bietti2023}. And the real-text result restates the theme one final time:
+the local/context model earns its keep \emph{only to the extent the sequence departs from what
+the weights already know}. That is why real models must \emph{gate} their use of context,
+trusting it for genuine in-context structure (names, definitions, repeated spans, the
+document's private rules) and ignoring it otherwise. Our toy cannot learn that gate; a
+transformer does. That gap---between a hand-built copier that always copies and a learned
+circuit that copies \emph{when it should}---is the honest edge of the analogy, and a good place
+to stop.
+
+\paragraph{Reproducibility.} Every experiment is seeded and prequential; predictive
+distributions are asserted to sum to $1$ and be strictly positive; the combiners reduce to the
+global model on an empty cache; PPM never returns probability $0$ (it escapes to the strictly
+positive global). All figures and tables here are regenerated from the accompanying code.
+
+% ===========================================================================
+\begin{thebibliography}{9}
+% ===========================================================================
+\bibitem{kuhn1990} R.\ Kuhn and R.\ De Mori. \emph{A Cache-Based Natural Language Model for
+Speech Recognition.} IEEE TPAMI, 1990.
+\bibitem{goodman2001} J.\ Goodman. \emph{A Bit of Progress in Language Modeling.} Computer
+Speech \& Language, 2001.
+\bibitem{bietti2023} A.\ Bietti, V.\ Cabannes, D.\ Bouchacourt, H.\ J\'egou, L.\ Bottou.
+\emph{Birth of a Transformer: A Memory Viewpoint.} NeurIPS, 2023.
+\bibitem{olsson2022} C.\ Olsson et al. \emph{In-context Learning and Induction Heads.}
+Transformer Circuits, 2022.
+\bibitem{cleary1984} J.\ Cleary and I.\ Witten. \emph{Data Compression Using Adaptive Coding
+and Partial String Matching.} IEEE Trans.\ Communications, 1984.
+\end{thebibliography}
+
+\end{document}

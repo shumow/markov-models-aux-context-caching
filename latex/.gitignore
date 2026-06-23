@@ -1,0 +1,8 @@
+# LaTeX build artifacts (the .tex source and committed .pdf are the deliverables)
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz
