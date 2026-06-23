@@ -17,7 +17,8 @@ markov_cache.py        # reusable, text-agnostic core library
   ├─ MarkovCounts         order-k count table; serves as BOTH global model and cache
   ├─ BackoffModel         interpolated Witten-Bell back-off; strong global baseline (item 2.2)
   ├─ predictive dists     global_dist (dispatches add-alpha vs back-off), combine_linear/_dirichlet
-  └─ evaluate             prequential bits/symbol, overall + per-position buckets
+  ├─ evaluate             prequential bits/symbol, overall + per-position buckets
+  └─ reliance_curve       diagnostic: effective cache weight n_c/(n_c+a) by position (item 2.3)
 
 demo_stage1.py             # driver: 3 experiments + figure (synthetic source)
 results/stage1_results.png # warm-up curve, burstiness sweep, order sweep
@@ -28,6 +29,8 @@ demo_stage2_realtext.py    # item 2.1 driver: real-text regime map + figure
 results/stage2_realtext.png
 demo_smoothing.py          # item 2.2 driver: add-alpha vs Witten-Bell back-off + figure
 results/stage2_smoothing.png
+demo_tuning.py             # item 2.3 driver: held-out weight tuning + reliance diagnostic + figure
+results/stage2_tuning.png
 
 gui_app.py                 # (planned, item 2.4) Streamlit interactive demo
 ```
@@ -153,7 +156,7 @@ the cache. The fair opponent for PPM (item 2.5) is now this back-off model, not 
 **Acceptance:** ✅ global-only improves on real text vs. add-$\alpha$; ✅ cache gains re-measured
 against the stronger baseline.
 
-### 2.3 🔜 Adaptive combination weight & diagnostics  *(NEXT)*
+### 2.3 ✅ Adaptive combination weight & diagnostics  *(done)*
 
 **Why.** Fixed $\lambda$ and fixed prior strength $a$ are crude. We want to (a) tune them properly
 and (b) visualize how much the model leans on the cache over time. Item 2.1 made this urgent: the
@@ -161,15 +164,23 @@ real-text cache gain is dominated by $a$, and the numbers so far use an *oracle*
 test set — this item replaces that with honest held-out tuning.
 
 **Tasks**
-- Tune $\lambda$ / $a$ on held-out data (simple grid or EM for the interpolation weight).
-- Log the effective cache weight $1 - a/(n_c + a)$ per position and plot it — this is a direct
-  read-out of "how much is the model trusting its context right now."
-- Optional: make $\lambda$ context-dependent (lean on the cache more where it has more evidence).
+- ✅ Grid-tune $\lambda$ / $a$ on a **dev split carved out of the training data** (refit the global
+  model on all training data before touching test) — the honest protocol, in `demo_tuning.py`.
+- ✅ Added `reliance_curve` to the core library: the effective cache weight $n_c/(n_c + a)$ per
+  position, prequential — "how much is the model trusting its context right now."
 
-**Acceptance:** a plot of "reliance on context vs. position," and tuned weights that match or beat
-the hand-set values from stage 1.
+**Result (driver: `demo_tuning.py`, figure: `results/stage2_tuning.png`).**
+- *Synthetic:* held-out tuning gives Dirichlet $a^\*=5$ and linear $\lambda^\*=0.3$, both **beating**
+  the stage-1 hand-set values on test (Dirichlet 2.514 → 2.436; linear 2.511 → 2.476).
+- *Real text (word-level, back-off global):* honest held-out $a^\*=100$ recovers the same +0.015
+  gain the item-2.1 *oracle* $a=50$ found — now principled rather than peeking at test.
+- *Diagnostic:* reliance **climbs 0.28 → 0.86** on the synthetic source (context genuinely takes over)
+  but stays **~0.01** on real text — tuning *learns* to distrust a cache with nothing to add. This
+  single contrast is the project's thesis in one picture.
 
-### 2.4 ⬜ Interactive GUI demo (Streamlit)
+**Acceptance:** ✅ a "reliance on context vs. position" plot; ✅ tuned weights beat the hand-set values.
+
+### 2.4 🔜 Interactive GUI demo (Streamlit)  *(NEXT)*
 
 **Why.** The whole project is pedagogical, and the payload is the *split* between baked-in
 knowledge and in-context adaptation. The static 3-panel figure shows the *conclusions*; an
@@ -263,7 +274,7 @@ a **variable-order** local model.
 |---|---|---|
 | **M1 — Stage 1 (done)** | 1.1–1.6 | Three experiments reproduce; figure generated |
 | **M2 — Real text** | 2.1 + 2.2 | ✅ Regime map written; cache marginal-to-harmful; back-off baseline (+1.26 bits at word level) |
-| **M3 — Tuning** | 2.3 | Context-reliance plot; tuned weights |
+| **M3 — Tuning** | 2.3 | ✅ Context-reliance plot; held-out tuned weights beat hand-set |
 | **M4 — GUI demo** | 2.4 | Streamlit app: live warm-up curve + streaming view; lessons reproduce interactively |
 | **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |
 

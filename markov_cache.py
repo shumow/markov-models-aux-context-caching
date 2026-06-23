@@ -227,3 +227,37 @@ def evaluate(test_docs, global_model, *, cache_order, method, weight,
 
     per_bucket = bucket_bits / np.maximum(bucket_n, 1)
     return total_bits / total_n, per_bucket
+
+
+def reliance_curve(test_docs, global_model, *, cache_order, a,
+                   g_alpha=0.1, n_buckets=8):
+    """Diagnostic: how much the Dirichlet-combined model leans on the cache, by position.
+
+    At each step the effective weight on the cache is n_c / (n_c + a), where n_c is the
+    cache's count total for the current context and `a` the prior strength -- a direct
+    read-out of "how much is the model trusting its context right now." Bucketed by
+    position so you can watch context take over (or fail to) as a document streams in.
+
+    Returns (overall_bits, bits_curve, reliance_curve), all prequential. Uses the same
+    score-then-observe discipline as `evaluate`."""
+    V = global_model.V
+    total_bits, total_n = 0.0, 0
+    bb = np.zeros(n_buckets)
+    bn = np.zeros(n_buckets)
+    rb = np.zeros(n_buckets)
+    for seq in test_docs:
+        cache = MarkovCounts(cache_order, V)
+        L = len(seq)
+        for t, sym in enumerate(seq):
+            hist = seq[:t]
+            pg = global_dist(global_model, hist, alpha=g_alpha)
+            p = combine_dirichlet(pg, cache, hist, a)
+            arr = cache.raw_counts(hist)
+            n_c = 0.0 if arr is None else float(arr.sum())
+            w = n_c / (n_c + a)                       # effective cache weight
+            bits = -np.log2(max(p[sym], 1e-12))
+            b = min(n_buckets - 1, int(t * n_buckets / L))
+            bb[b] += bits; bn[b] += 1; rb[b] += w
+            total_bits += bits; total_n += 1
+            cache.observe(hist, sym)                  # update AFTER scoring
+    return total_bits / total_n, bb / np.maximum(bn, 1), rb / np.maximum(bn, 1)

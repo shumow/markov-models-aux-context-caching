@@ -107,6 +107,9 @@ empirical gap stage 2 is built to close.
   word-level global by **+1.26 bits** (8.481 → 7.224), and the cache's best gain,
   re-measured against that fair baseline, shrank (+0.024 → +0.015) — confirming
   add-α had been flattering the cache. See `demo_smoothing.py`.
-- **Item 2.3 (adaptive weight):** `a` clearly must be tuned, not fixed; these numbers
-  use an oracle `a` and should be redone with held-out tuning.
+- **Item 2.3 (adaptive weight) — ✅ done:** `a` clearly must be tuned, not fixed. Redone
+  with honest held-out tuning (`demo_tuning.py`): a dev split picks `a*=100` (vs. the oracle
+  `a=50` here), recovering the same +0.015 gain — now principled rather than peeking at test.
+  The reliance diagnostic confirms *why* it's marginal: the tuned model's effective cache
+  weight stays ~0.01 on real text (vs. ~0.86 on the synthetic source).
 - **Item 2.5 (PPM):** beat the fixed-order cache in exactly this harsh regime, order-free.
