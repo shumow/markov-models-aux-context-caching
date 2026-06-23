@@ -118,7 +118,7 @@ oracle-tuned the gain is ≤0.03 bits — versus stage 1's +1.06. There is **no 
 bottleneck is **weak within-window burstiness vs. a now-strong global model**, not sparsity alone
 (char-level repeats contexts plenty and still gains nothing). The stage-1 `pi_ctx` burstiness sweep is
 replaced by a **trust sweep** over Dirichlet `a`, exposing that the gain is dominated by `a`, not the
-data. This flat, marginal result is exactly the empirical gap PPM (item 2.5) must close. Artifacts:
+data. This flat, marginal result is exactly the empirical gap PPM (item 2.6) must close. Artifacts:
 `demo_stage2_realtext.py`, `results/stage2_realtext.png`.
 
 **Tasks**
@@ -129,7 +129,7 @@ data. This flat, marginal result is exactly the empirical gap PPM (item 2.5) mus
 - Re-run all three stage-1 experiments on real text and record bits/symbol vs. the global baseline.
 - **Re-run in the harsh regime that broke the cache during stage-1 development** (large `V`, short
   documents). Document where the fixed-order cache drowns in estimation noise — this is the empirical
-  setup that PPM (item 2.5) must beat.
+  setup that PPM (item 2.6) must beat.
 
 **Acceptance criteria**
 - ~~Character-level: cache produces a positive, reproducible bits/symbol reduction over global-only,
@@ -163,7 +163,7 @@ Global-only bits/symbol improves vs. add-$\alpha$, dramatically where it matters
 (large `V`): 8.481 → 7.224, a +1.258 bit gain**; char-level barely moves (+0.011, since add-$\alpha$
 is already fine at `V = 91`). Re-measured against this stronger baseline the cache's already-marginal
 gain **shrinks further** (word best-gain +0.024 → +0.015), confirming that add-$\alpha$ was flattering
-the cache. The fair opponent for PPM (item 2.5) is now this back-off model, not add-$\alpha$-to-uniform.
+the cache. The fair opponent for PPM (item 2.6) is now this back-off model, not add-$\alpha$-to-uniform.
 
 **Acceptance:** ✅ global-only improves on real text vs. add-$\alpha$; ✅ cache gains re-measured
 against the stronger baseline.
@@ -200,7 +200,7 @@ test set — this item replaces that with honest held-out tuning.
 > next symbol marked, running surprise + reliance gauge, prequential), and **Sweeps** (burstiness +
 > cache-order, behind a Run button). Pure view layer over `markov_cache.py` (core untouched);
 > `@st.cache_resource` for the corpus build + global fit; method list and data source kept
-> pluggable so PPM (2.5) and real-text slot in later. Verified headlessly with Streamlit's `AppTest`
+> pluggable so PPM (2.6) and real-text slot in later. Verified headlessly with Streamlit's `AppTest`
 > (all tabs + method/model switches + streaming step + sparse regime + sweeps run exception-free) and
 > a live server boot (`/_stcore/health` → 200).
 
@@ -220,7 +220,7 @@ and never modifies it. The single-document streaming view must preserve **preque
 `combine_linear`, `combine_dirichlet`, `MarkovCounts.observe`). The core library stays
 text-agnostic. Build it **forward-compatible**: the data source is pluggable (synthetic now,
 real-text adapter from 2.1 later) and the combination method is a selectable list that PPM
-(item 2.5) can join with no GUI rework.
+(item 2.6) can join with no GUI rework.
 
 **Views to build**
 - **Knob panel** — `V`, model/cache order, `pi_ctx`, `doc_len`, concentrations `G`/`D`, seed,
@@ -433,13 +433,21 @@ weight — removing the footgun without manual knobs.
 
 ## 4. Testing & reproducibility checklist
 
-- [ ] Every experiment seeded (`np.random.default_rng(seed)`) and the seed recorded.
-- [ ] `evaluate` returns identical numbers on repeat runs with a fixed seed.
-- [ ] Predictive distributions asserted to sum to 1 and be strictly positive (guard against
-      smoothing bugs).
-- [ ] Combiners verified to reduce to the global model on an empty cache.
-- [ ] Real-text adapter has a round-trip test (ids → tokens → ids).
-- [ ] GUI streaming view's running bits/symbol cross-checks against `evaluate()` on the same seed.
-- [ ] `generate` is reproducible under a fixed seed; `suggest` returns a descending, valid top-k.
-- [ ] Switching the predictor `approach` changes behaviour without touching `MarkovCounts`/`evaluate`.
+All items below are verified empirically by `verify_reproducibility.py` (`python3
+verify_reproducibility.py` → 10/10 PASS); run it after any change to the core or drivers.
+
+- [x] Every experiment seeded (`np.random.default_rng(seed)`) and the seed recorded — every
+      driver that uses an RNG seeds it explicitly; `demo_stage2_realtext.py` is deterministic
+      (no RNG) and so needs none.
+- [x] `evaluate` returns identical numbers on repeat runs with a fixed seed.
+- [x] Predictive distributions asserted to sum to 1 and be strictly positive (guard against
+      smoothing bugs) — checked for add-α global, Witten-Bell global, linear, dirichlet, and PPM.
+- [x] Combiners verified to reduce to the global model on an empty cache (both the `combine_*`
+      functions and the `CachePredictor`/`PpmPredictor` seam).
+- [x] Real-text adapter has a round-trip test (ids → tokens → ids) — char and word levels.
+- [x] GUI streaming view's running bits/symbol cross-checks against `evaluate_predictor()` on the
+      same document (the streaming loop is the same prequential score-then-observe).
+- [x] `generate` is reproducible under a fixed seed; `suggest` returns a descending, valid top-k.
+- [x] Switching the predictor `approach` changes behaviour without touching `MarkovCounts`/`evaluate`
+      (global/dirichlet/ppm streams differ; stage-1 numbers unchanged).
 - [x] PPM back-off verified to never return probability 0 (escapes to the strictly positive global).

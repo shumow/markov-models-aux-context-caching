@@ -77,7 +77,7 @@ different, in fixed-width n-gram statistics, from English at large. Tellingly, t
 gives the larger (if still tiny) tuned gain, hinting that the exploitable signal in
 text is **lexical recurrence**, not fixed-order transition structure.
 
-## 5. Why this motivates PPM (item 2.5)
+## 5. Why this motivates PPM (item 2.6)
 
 A fixed-order cache can only exploit "I have seen this exact k-gram before." Real
 text rarely repeats fixed-width k-grams within a window, so the cache finds nothing
@@ -112,4 +112,4 @@ empirical gap stage 2 is built to close.
   `a=50` here), recovering the same +0.015 gain — now principled rather than peeking at test.
   The reliance diagnostic confirms *why* it's marginal: the tuned model's effective cache
   weight stays ~0.01 on real text (vs. ~0.86 on the synthetic source).
-- **Item 2.5 (PPM):** beat the fixed-order cache in exactly this harsh regime, order-free.
+- **Item 2.6 (PPM):** beat the fixed-order cache in exactly this harsh regime, order-free.
