@@ -64,6 +64,7 @@ streaming source to **repeated passage** and pick `ppm` to watch an induction he
 - [docs/03_tutorial.md](docs/03_tutorial.md) — how to run, read the output, turn the knobs, and feed in your own sequences.
 - [docs/04_realtext_results.md](docs/04_realtext_results.md) — stage-2.1 regime map: what survives contact with real text (spoiler: not much, and why that motivates PPM).
 - [docs/05_ppm_results.md](docs/05_ppm_results.md) — stage-2.6 PPM / induction results: discovers the order, copies verbatim spans to ~0 bits, honest on prose.
+- [future-work.md](future-work.md) — deferred improvements (non-blocking).
 
 ## Project status
 
