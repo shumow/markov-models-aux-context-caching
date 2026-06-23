@@ -314,14 +314,87 @@ class CachePredictor:
             self.cache = MarkovCounts(self.cache_order, self.V)
 
 
+class PpmPredictor:
+    """Variable-order local predictor built ONLINE from the current sequence:
+    interpolated PPM with a Witten-Bell escape, bottoming out in the GLOBAL model.
+
+    This is the payoff of the project (dev-plan item 2.6). It is structurally the
+    mirror image of BackoffModel: BackoffModel interpolates orders 0..k of the FIXED
+    corpus counts down to a uniform base; PpmPredictor interpolates orders 0..D of
+    the STREAMING sequence's counts down to the *global model* as its base. So it IS
+    the 'global + local' combination, done variable-order.
+
+    Escape uses **absolute discounting**: at each order, every seen continuation
+    keeps count (c - d) and the freed mass d*T/N escapes to the shorter context
+    (finally to the global model). The behaviour the dev plan asks for follows:
+      * a long suffix seen often and near-deterministically (large N, T=1) keeps
+        almost all its mass and dominates -- the model copies the longest match;
+      * a long suffix seen only once contributes just (1-d) -- so adding higher
+        orders never *hurts* on a noisy source (the failure of a Witten-Bell escape,
+        which would hand a single spurious match half the mass);
+      * an unseen long suffix (N=0) is skipped -- automatic back-off to shorter ones;
+      * everything ultimately escapes to the global model, so nothing is ever zero.
+    'Saw A B ... now see A -> predict B' is exactly what a transformer induction head
+    computes. Unlike the fixed-order cache it is never *told* the order: it discovers
+    the right effective order per context. Same .dist/.observe/.reset interface as
+    CachePredictor, so it drops into generate / suggest / evaluate_predictor unchanged.
+
+    `max_order` is a ceiling (a budget), not the order it commits to; `discount` is
+    the absolute-discount d in (0, 1). `min_order` is the *lowest* local order the
+    cache contributes: with a strong high-order global model, set it at (or near) the
+    global's order so PPM only adds the LONG-range matches the global cannot capture,
+    instead of re-estimating low orders the global already does well (which, from one
+    short document, would only add noise -- the item-2.1 lesson). With min_order=0 it
+    is the full interpolation down to the unigram cache."""
+
+    def __init__(self, global_model, *, max_order=5, min_order=0, discount=0.75,
+                 g_alpha=0.1):
+        self.global_model = global_model
+        self.V = global_model.V
+        self.max_order = max_order
+        self.min_order = min_order
+        self.discount = discount
+        self.g_alpha = g_alpha
+        self.levels = [MarkovCounts(o, self.V) for o in range(min_order, max_order + 1)]
+
+    def dist(self, history):
+        p = global_dist(self.global_model, history, alpha=self.g_alpha)   # escape base
+        d = self.discount
+        for level in self.levels:                      # interpolate low -> high order
+            arr = level.raw_counts(history)
+            if arr is None:
+                continue
+            N = arr.sum()
+            if N == 0:
+                continue
+            order_p = np.maximum(arr - d, 0.0) / N     # discounted per-symbol mass
+            escape = 1.0 - order_p.sum()               # = d*T/N, freed for back-off
+            p = order_p + escape * p
+        return p
+
+    def observe(self, history, symbol):
+        for level in self.levels:
+            level.observe(history, symbol)
+
+    def reset(self):
+        self.levels = [MarkovCounts(o, self.V)
+                       for o in range(self.min_order, self.max_order + 1)]
+
+
 def make_predictor(global_model, *, approach="dirichlet", cache_order=1,
-                   weight=1.0, g_alpha=0.1):
+                   weight=1.0, g_alpha=0.1, ppm_min_order=0, ppm_discount=0.75):
     """Build a caller-configurable predictor. `approach` in
-    {'global','linear','dirichlet'} now; 'ppm' arrives in item 2.6. Returns an
-    object with the .dist/.observe/.reset interface."""
+    {'global','linear','dirichlet','ppm'}. For 'ppm', `cache_order` is the maximum
+    order (a ceiling, not a commitment; ~5-8 is typical), `ppm_min_order` is the
+    lowest local order it contributes (set near a strong global model's order so PPM
+    only adds long-range matches). Returns an object with the .dist/.observe/.reset
+    interface."""
     if approach in ("global", "linear", "dirichlet"):
         return CachePredictor(global_model, method=approach, cache_order=cache_order,
                               weight=weight, g_alpha=g_alpha)
+    if approach == "ppm":
+        return PpmPredictor(global_model, max_order=cache_order, min_order=ppm_min_order,
+                            discount=ppm_discount, g_alpha=g_alpha)
     raise ValueError(f"unknown approach {approach!r}")
 
 
@@ -349,3 +422,28 @@ def suggest(predictor, history, k=3):
     p = predictor.dist(history)
     top = np.argsort(p)[::-1][:k]
     return [(int(i), float(p[i])) for i in top]
+
+
+def evaluate_predictor(test_docs, predictor, *, n_buckets=8):
+    """Prequential bits/symbol for ANY Predictor (.dist/.observe/.reset). Resets the
+    predictor at the start of each document, scores each symbol, then observes it.
+
+    The additive, approach-agnostic counterpart to `evaluate` (which stays as-is for
+    the fixed-order cache). For a CachePredictor it reproduces `evaluate` exactly; for
+    a PpmPredictor it scores PPM with no other code change. Returns
+    (overall_bits_per_symbol, per_position_curve)."""
+    total_bits, total_n = 0.0, 0
+    bb = np.zeros(n_buckets)
+    bn = np.zeros(n_buckets)
+    for seq in test_docs:
+        predictor.reset()
+        L = len(seq)
+        for t, sym in enumerate(seq):
+            hist = seq[:t]
+            p = predictor.dist(hist)
+            bits = -np.log2(max(p[sym], 1e-12))
+            b = min(n_buckets - 1, int(t * n_buckets / L))
+            bb[b] += bits; bn[b] += 1
+            total_bits += bits; total_n += 1
+            predictor.observe(hist, sym)
+    return total_bits / total_n, bb / np.maximum(bn, 1)

@@ -40,7 +40,7 @@ symbol-by-symbol streaming view with a "reliance on context" gauge, and on-deman
 
 | Path | What it is |
 |---|---|
-| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, `BackoffModel` (Witten-Bell), predictive distributions, combiners, prequential `evaluate`, the `reliance_curve` diagnostic, and a caller-configurable predictor seam (`make_predictor` / `generate` / `suggest`). Operates on sequences of integer symbols, so any tokenizer can feed it. |
+| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, `BackoffModel` (Witten-Bell), `PpmPredictor` (variable-order), predictive distributions, combiners, prequential `evaluate`, the `reliance_curve` diagnostic, and a caller-configurable predictor seam (`make_predictor` / `generate` / `suggest`). Operates on sequences of integer symbols, so any tokenizer can feed it. |
 | `demo_stage1.py` | Stage-1 driver (synthetic source): the three experiments + the 3-panel figure. |
 | `text_adapter.py` | Thin token↔id adapter (char/word) so real text can feed the core, which stays text-agnostic. |
 | `fetch_corpus.py` | Downloads + cleans a public-domain Gutenberg book into `data/` (gitignored) on first use. |
@@ -49,6 +49,7 @@ symbol-by-symbol streaming view with a "reliance on context" gauge, and on-deman
 | `demo_tuning.py` | Stage-2.3 driver: held-out weight tuning + the "reliance on context" diagnostic + figure. |
 | `gui_app.py` | Stage-2.4 interactive Streamlit demo: `streamlit run gui_app.py`. |
 | `demo_generate.py` | Stage-2.5 driver: text generation + predictive-text suggestion (caller-selectable approach). |
+| `demo_ppm.py` | Stage-2.6 driver: PPM vs. fixed cache — synthetic, the copy/induction test, and real text. |
 | `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
@@ -58,6 +59,7 @@ symbol-by-symbol streaming view with a "reliance on context" gauge, and on-deman
 - [docs/02_dev_plan.md](docs/02_dev_plan.md) — staged development plan and status.
 - [docs/03_tutorial.md](docs/03_tutorial.md) — how to run, read the output, turn the knobs, and feed in your own sequences.
 - [docs/04_realtext_results.md](docs/04_realtext_results.md) — stage-2.1 regime map: what survives contact with real text (spoiler: not much, and why that motivates PPM).
+- [docs/05_ppm_results.md](docs/05_ppm_results.md) — stage-2.6 PPM / induction results: discovers the order, copies verbatim spans to ~0 bits, honest on prose.
 
 ## Project status
 
@@ -88,14 +90,21 @@ streaming view, and on-demand sweeps. Pure view layer over the core library.
 and `suggest` (top-k next symbols) — char-level text generation and word-level
 predictive text — without replacing any of the original Markov code.
 
-**Next up (see [docs/02_dev_plan.md](docs/02_dev_plan.md)):**
+**Stage 2.6 (done) — the payoff:** the PPM / induction predictor
+(`python3 demo_ppm.py`). `PpmPredictor` is variable-order, plugs in as
+`approach="ppm"`, **discovers the right order** without being told, and **copies
+verbatim spans to ~0 bits** (a transformer induction head in miniature). On real
+prose it is honestly ~neutral — there's little to copy. See
+[docs/05_ppm_results.md](docs/05_ppm_results.md) and the theory closing section.
 
-1. ~~Stress-test on real tokenized text.~~ ✅ done
-2. ~~Robust global smoothing / back-off for large vocabularies.~~ ✅ done
-3. ~~Adaptive combination weight + a "reliance on context" diagnostic plot.~~ ✅ done
-4. ~~Interactive GUI demo (Streamlit).~~ ✅ done
-5. ~~Stream generator + predictive-text suggestion.~~ ✅ done
-6. **PPM / induction predictor** — a variable-order local model that plugs into the predictor seam (`approach="ppm"`); the payoff, mirroring a transformer induction head. *(immediate next, and final)*
+**All planned items are complete.** The roadmap:
+
+1. ~~Stress-test on real tokenized text.~~ ✅
+2. ~~Robust global smoothing / back-off for large vocabularies.~~ ✅
+3. ~~Adaptive combination weight + a "reliance on context" diagnostic plot.~~ ✅
+4. ~~Interactive GUI demo (Streamlit).~~ ✅
+5. ~~Stream generator + predictive-text suggestion.~~ ✅
+6. ~~PPM / induction predictor.~~ ✅
 
 ## Design invariants (preserve across future work)
 

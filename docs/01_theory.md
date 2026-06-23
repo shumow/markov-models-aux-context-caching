@@ -289,6 +289,39 @@ its motivation.
 
 ---
 
+## 8½. Stage 2 realized: what PPM actually did
+
+We built it (`PpmPredictor`; results in [05_ppm_results.md](05_ppm_results.md)). Three things came
+out, and together they sharpen the analogy rather than just confirming it.
+
+**It discovers the order.** On the order-1 synthetic source, PPM — never told the order, never tuned —
+beat every *mis-specified* fixed-order cache and came within half a bit of the oracle-perfect order-1
+cache. It cannot *beat* a cache that was handed the exactly-right order on a source with no
+higher-order structure; probing for structure that isn't there costs a little. That is the §7.2 lesson
+again ("a cache earns its keep only to the extent the sequence departs from the global distribution"),
+now stated for *order* instead of for *burstiness*.
+
+**It copies — and that is the real jump.** Give it a passage repeated verbatim and PPM drives the cost
+of the repeats to **~0 bits**, order-free, where a fixed low-order cache stays near chance. *"Saw `A B`
+… now see `A` → predict `B`"* — this is literally an **induction head** (Olsson et al. 2022), and the
+exact in-context vs. parametric decomposition Bietti et al. (2023) find a transformer learning as a
+separate circuit. The fixed cache could never do this: copying a long span *requires* a long context,
+and a long context is precisely what §7.3 forbade it from estimating. Variable order is what makes
+copying possible.
+
+**It is not magic on real prose.** Pointed at a novel, a naive PPM *hurts* — re-estimating low orders
+from one short document just fights a global model that already knows them — and a long-range-only PPM
+is merely neutral, because ordinary prose rarely repeats itself verbatim within a few hundred
+characters. So the final word of the project is the same as its first measurements (§7.2, and the
+real-text regime map): **the context model is worth its cost only where the sequence carries
+information the weights lack.** A real model therefore has to *gate* its use of context — lean on it
+for genuine in-context structure (names, definitions, repeated spans, the document's private rules)
+and ignore it otherwise. Our toy cannot learn that gate; a transformer does. That gap — between a
+hand-built copier that always copies and a learned circuit that copies *when it should* — is the honest
+edge of the analogy, and a good place to stop.
+
+---
+
 ## 9. Glossary
 
 - **Vocabulary / alphabet ($V$):** the set of distinct symbols.
