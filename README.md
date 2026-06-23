@@ -53,6 +53,7 @@ streaming source to **repeated passage** and pick `ppm` to watch an induction he
 | `gui_app.py` | Stage-2.4 interactive Streamlit demo: `streamlit run gui_app.py`. |
 | `demo_generate.py` | Stage-2.5 driver: text generation + predictive-text suggestion (caller-selectable approach). |
 | `demo_ppm.py` | Stage-2.6 driver: PPM vs. fixed cache — synthetic, the copy/induction test, and real text. |
+| `demo_ppm_tuned.py` | Stage-3.2 driver: held-out self-tuning of the PPM escape (safe-by-default across regimes). |
 | `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
@@ -108,6 +109,11 @@ prose it is honestly ~neutral — there's little to copy. See
 4. ~~Interactive GUI demo (Streamlit).~~ ✅
 5. ~~Stream generator + predictive-text suggestion.~~ ✅
 6. ~~PPM / induction predictor.~~ ✅
+
+**Stage 3 (productionizing):**
+
+7. ~~PPM selectable in the GUI + live copy demonstration.~~ ✅
+8. ~~Self-tuning PPM escape (held-out, safe-by-default).~~ ✅ (`python3 demo_ppm_tuned.py`)
 
 ## Design invariants (preserve across future work)
 

@@ -484,3 +484,29 @@ def evaluate_predictor(test_docs, predictor, *, n_buckets=8, reliance=False):
     if reliance:
         return total_bits / total_n, curve, rb / np.maximum(bn, 1)
     return total_bits / total_n, curve
+
+
+def tune_ppm(dev_docs, global_model, *, max_order=6,
+             min_orders=(0, 1, 2, 3, 4, 5), discounts=(0.6, 0.8)):
+    """Held-out selection of the PPM escape, by dev bits/symbol (item 3.2).
+
+    Grid-searches `min_order` and `discount` on a dev split held out of training, so
+    PPM picks a regime-appropriate escape *automatically* — `min_order≈0` where long
+    matches pay (the copy test), `min_order≈global order` on real prose (neutral, no
+    blow-up) — instead of relying on a hand-set knob. Returns
+    (best_kwargs, dev_bits, table); pass best_kwargs straight to `make_predictor`."""
+    table = []
+    best = None
+    for mo in min_orders:
+        if mo > max_order:
+            continue
+        for d in discounts:
+            bits, _ = evaluate_predictor(
+                dev_docs, make_predictor(global_model, approach="ppm",
+                                         cache_order=max_order, ppm_min_order=mo, ppm_discount=d))
+            table.append((mo, d, bits))
+            if best is None or bits < best[2]:
+                best = (mo, d, bits)
+    mo, d, bits = best
+    return (dict(approach="ppm", cache_order=max_order, ppm_min_order=mo, ppm_discount=d),
+            bits, table)

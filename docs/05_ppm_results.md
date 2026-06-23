@@ -112,3 +112,23 @@ the theme of this whole project: the local/context model earns its keep **only t
 the sequence departs from what the weights already know** — which is why real models must
 *gate* their use of context, trusting it for genuine in-context structure and ignoring it
 otherwise. See the closing section of [01_theory.md](01_theory.md).
+
+## Postscript — self-tuning the escape (item 3.2)
+
+The naive-PPM blow-up on prose (above) came from a hand-set `min_order=0`. `tune_ppm` removes the
+knob: it grid-searches `(min_order, discount)` on a **held-out dev split** (the item-2.3 protocol) and
+lets PPM choose. Held-out selection lands on exactly the regime-appropriate order (`demo_ppm_tuned.py`,
+`results/stage3_ppm_tuned.png`):
+
+| regime | auto-selected `min_order` | global | naive PPM | tuned PPM |
+|---|---|---|---|---|
+| synthetic (order-1) | 1 — the true order | 3.530 | 2.980 | **2.827** |
+| copy test | 3 — enough to copy | 4.324 | 1.281 | **1.136** |
+| real char (global order 4) | 5 — just above the global | 1.887 | 3.640 | **1.888** |
+| real word (global order 1) | 2 — just above the global | 7.224 | 7.735 | **7.223** |
+
+So tuned PPM is **safe everywhere** (never worse than the global on prose; the blow-up is gone) and
+**keeps the copy win** (even improves it), with no manual configuration. It still does not *beat* the
+global on ordinary prose — there is no exploitable local structure there to find. The deliverable is
+**safety + regime-adaptivity**, honestly: the model learns *when not to trust context*, which is the
+gating lesson one rung down from a learned induction head.

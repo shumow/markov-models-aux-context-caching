@@ -20,7 +20,8 @@ markov_cache.py        # reusable, text-agnostic core library
   ├─ evaluate             prequential bits/symbol, overall + per-position buckets
   ├─ reliance_curve       diagnostic: effective cache weight n_c/(n_c+a) by position (item 2.3)
   ├─ Predictor + generate caller-configurable approach; autoregressive generate / suggest (item 2.5)
-  └─ PpmPredictor         variable-order online predictor; approach="ppm" (item 2.6)
+  ├─ PpmPredictor         variable-order online predictor; approach="ppm" (item 2.6)
+  └─ evaluate_predictor / tune_ppm   approach-agnostic scorer + held-out PPM escape tuning (items 2.6/3.2)
 
 demo_stage1.py             # driver: 3 experiments + figure (synthetic source)
 results/stage1_results.png # warm-up curve, burstiness sweep, order sweep
@@ -38,6 +39,8 @@ gui_app.py                 # item 2.4: Streamlit interactive demo (knobs + 3 tab
 demo_generate.py           # item 2.5: text generation + predictive-text suggestion
 demo_ppm.py                # item 2.6: PPM vs cache (synthetic / copy test / real text) + figure
 results/stage2_ppm.png
+demo_ppm_tuned.py          # item 3.2: held-out self-tuning of the PPM escape + figure
+results/stage3_ppm_tuned.png
 ```
 
 Design invariants to preserve across all future work:
@@ -381,7 +384,15 @@ in a terminal table. The GUI now lets a learner *select* `approach="ppm"` and *w
   the streaming surprise drops across copies for PPM and not for the order-1 cache.
 - No changes to the scoring/predictor *math* in `markov_cache.py` beyond the additive `local_reliance`.
 
-### 3.2 ⬜ Self-tuning PPM escape (safe by default on real text)
+### 3.2 ✅ Self-tuning PPM escape (safe by default on real text)  *(done)*
+
+> **Built (driver: `demo_ppm_tuned.py`, figure: `results/stage3_ppm_tuned.png`).** Added
+> `tune_ppm(dev_docs, global_model, ...)` to the core: a held-out grid search over (`min_order`,
+> `discount`) returning the best config for `make_predictor`. Held-out selection **auto-picks the
+> regime**: synthetic → `min_order=1` (the true order), copy test → `min_order=3` (full copy power),
+> real char → `min_order=5` (just above the order-4 global), real word → `min_order=2`. Result: the
+> naive-PPM blow-up is gone (char **3.640 → 1.888 ≈ global 1.887**; word 7.735 → 7.223) while the copy
+> win is kept and even improved (1.281 → 1.136) — all with no hand-set knob. Stage-1 numbers unchanged.
 
 **Why.** Naive PPM (`min_order=0`) over-trusts weak within-document low-order counts against a strong
 global model and blows up on prose; long-range PPM is safe but must be hand-configured. We want PPM to
@@ -416,7 +427,7 @@ weight — removing the footgun without manual knobs.
 | **M5 — Generator** | 2.5 | ✅ Caller-configurable predictor seam; text generation + predictive-text suggestion |
 | **M6 — Stage 2 (PPM)** | 2.6 | ✅ PPM copies verbatim spans to ~0 bits order-free; discovers the order; honest on prose |
 | **M7 — PPM in the GUI** | 3.1 | ✅ PPM selectable; repeated-passage streaming drives surprise 4.15→0.00 across copies |
-| **M8 — Self-tuning PPM** | 3.2 | Held-out tuning auto-picks the escape; safe on prose, keeps the copy win |
+| **M8 — Self-tuning PPM** | 3.2 | ✅ Held-out tuning auto-picks min_order per regime; safe on prose (char 3.64→1.89), keeps the copy win |
 
 ---
 
