@@ -40,7 +40,7 @@ symbol-by-symbol streaming view with a "reliance on context" gauge, and on-deman
 
 | Path | What it is |
 |---|---|
-| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, `BackoffModel` (Witten-Bell), predictive distributions, combiners, prequential `evaluate`, and the `reliance_curve` diagnostic. Operates on sequences of integer symbols, so any tokenizer can feed it. |
+| `markov_cache.py` | Reusable, text-agnostic core library: synthetic source, `MarkovCounts`, `BackoffModel` (Witten-Bell), predictive distributions, combiners, prequential `evaluate`, the `reliance_curve` diagnostic, and a caller-configurable predictor seam (`make_predictor` / `generate` / `suggest`). Operates on sequences of integer symbols, so any tokenizer can feed it. |
 | `demo_stage1.py` | Stage-1 driver (synthetic source): the three experiments + the 3-panel figure. |
 | `text_adapter.py` | Thin token↔id adapter (char/word) so real text can feed the core, which stays text-agnostic. |
 | `fetch_corpus.py` | Downloads + cleans a public-domain Gutenberg book into `data/` (gitignored) on first use. |
@@ -48,6 +48,7 @@ symbol-by-symbol streaming view with a "reliance on context" gauge, and on-deman
 | `demo_smoothing.py` | Stage-2.2 driver: add-α vs Witten-Bell back-off baseline + figure. |
 | `demo_tuning.py` | Stage-2.3 driver: held-out weight tuning + the "reliance on context" diagnostic + figure. |
 | `gui_app.py` | Stage-2.4 interactive Streamlit demo: `streamlit run gui_app.py`. |
+| `demo_generate.py` | Stage-2.5 driver: text generation + predictive-text suggestion (caller-selectable approach). |
 | `results/` | Generated figures (committed `*.png` are the references). |
 | `docs/` | Write-ups (read in order). |
 
@@ -81,13 +82,20 @@ values, and the reliance curve **climbs to ~0.86 on the synthetic source but sta
 knobs + regime indicator, a live warm-up/reliance curve, a symbol-by-symbol
 streaming view, and on-demand sweeps. Pure view layer over the core library.
 
+**Stage 2.5 (done):** the library as a stream generator + predictive-text engine
+(`python3 demo_generate.py`). A caller-configurable predictor seam
+(`make_predictor(model, approach=…)`) drives `generate` (autoregressive sampling)
+and `suggest` (top-k next symbols) — char-level text generation and word-level
+predictive text — without replacing any of the original Markov code.
+
 **Next up (see [docs/02_dev_plan.md](docs/02_dev_plan.md)):**
 
 1. ~~Stress-test on real tokenized text.~~ ✅ done
 2. ~~Robust global smoothing / back-off for large vocabularies.~~ ✅ done
 3. ~~Adaptive combination weight + a "reliance on context" diagnostic plot.~~ ✅ done
 4. ~~Interactive GUI demo (Streamlit).~~ ✅ done
-5. **PPM / induction predictor** — a variable-order local model (the payoff; mirrors a transformer induction head). *(immediate next, and final)*
+5. ~~Stream generator + predictive-text suggestion.~~ ✅ done
+6. **PPM / induction predictor** — a variable-order local model that plugs into the predictor seam (`approach="ppm"`); the payoff, mirroring a transformer induction head. *(immediate next, and final)*
 
 ## Design invariants (preserve across future work)
 

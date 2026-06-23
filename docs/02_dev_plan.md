@@ -18,7 +18,8 @@ markov_cache.py        # reusable, text-agnostic core library
   ├─ BackoffModel         interpolated Witten-Bell back-off; strong global baseline (item 2.2)
   ├─ predictive dists     global_dist (dispatches add-alpha vs back-off), combine_linear/_dirichlet
   ├─ evaluate             prequential bits/symbol, overall + per-position buckets
-  └─ reliance_curve       diagnostic: effective cache weight n_c/(n_c+a) by position (item 2.3)
+  ├─ reliance_curve       diagnostic: effective cache weight n_c/(n_c+a) by position (item 2.3)
+  └─ Predictor + generate caller-configurable approach; autoregressive generate / suggest (item 2.5)
 
 demo_stage1.py             # driver: 3 experiments + figure (synthetic source)
 results/stage1_results.png # warm-up curve, burstiness sweep, order sweep
@@ -33,6 +34,7 @@ demo_tuning.py             # item 2.3 driver: held-out weight tuning + reliance 
 results/stage2_tuning.png
 
 gui_app.py                 # item 2.4: Streamlit interactive demo (knobs + 3 tabs)
+demo_generate.py           # item 2.5: text generation + predictive-text suggestion
 ```
 
 Design invariants to preserve across all future work:
@@ -88,9 +90,13 @@ order-1 cache is the sweet spot; gain tracks `pi_ctx`).
 > Ordering note: per project direction, **stress-testing on real tokenized text is the immediate
 > next item**, and the **PPM / induction predictor is the final item**. The items in between are
 > the minimum scaffolding real text forces on us before PPM is worth building. An **interactive
-> GUI demo (item 2.4)** lands just before PPM: it builds directly on the diagnostics from 2.3 and
-> the real-text source from 2.1, and is designed so PPM can later drop in as one more selectable
-> method without GUI rework.
+> GUI demo (item 2.4)** lands just before the generator: it builds on the 2.3 diagnostics and the
+> 2.1 real-text source. The **stream generator (item 2.5)** turns the predictor into an
+> autoregressive text generator / predictive-text engine, and — crucially — it establishes the
+> **caller-configurable predictor seam**: the prediction *approach* (global / linear / dirichlet,
+> and later PPM) is selected by the caller, the original Markov code is never replaced, and all of
+> generation, scoring, and suggestion share one interface. **PPM (item 2.6)** then drops in as one
+> more selectable approach behind that seam, with no changes to existing code.
 
 ### 2.1 ✅ Stress-test on real tokenized text  *(done)*
 
@@ -245,20 +251,62 @@ real-text adapter from 2.1 later) and the combination method is a selectable lis
 - The streaming animation needs `st.session_state` (or a placeholder + loop) to hold position
   between reruns; keep that state-management contained to `gui_app.py`.
 
-### 2.5 ⬜ PPM / induction predictor  *(FINAL ITEM)*
+### 2.5 ✅ Stream generator & predictive-text suggestion  *(done)*
 
-**Why this is last.** It is the payoff. Items 2.1–2.3 will have shown, with real numbers, the core
-weakness of a *fixed-order* cache: it must pick one order and thereby trade specificity against
-estimability (stage-1 §7.3), and it collapses in the sparse, large-`V` regime (item 2.1). The fix is
-a **variable-order** local model.
+> **Built (driver: `demo_generate.py`).** Added `CachePredictor`, `make_predictor`, `generate`,
+> `suggest` to `markov_cache.py` — purely additive; `MarkovCounts` / `BackoffModel` / `evaluate` are
+> untouched and stage-1 numbers are unchanged. The caller picks the **approach** at the call site
+> (`make_predictor(model, approach="global"|"linear"|"dirichlet")`); `generate` samples
+> autoregressively (prequential), `suggest` returns top-k next symbols. Demo: char-level text
+> generation (global vs. +cache diverge once the cache engages — visible burstiness) and word-level
+> predictive text (`'my dear'` → `, lizzy sir aunt miss`). Verified reproducible under a fixed seed,
+> approach-selectable (global≠dirichlet stream), and `suggest` descending/valid. PPM (2.6) plugs into
+> this exact seam via `approach="ppm"`.
+
+**Why.** So far the library only *scores* given sequences. Turning it into an **autoregressive
+generator** (sample the next symbol from the predictive distribution, observe it, repeat) makes the
+same machinery usable for **text generation** and **predictive-text suggestion** (top-k next
+symbols) — and it forces the architecture the rest of the project needs: a **caller-configurable
+predictor** that the original Markov code plugs into rather than being replaced by.
+
+**Design (the key requirement).**
+- **Keep all existing code in place.** `MarkovCounts`, `BackoffModel`, the combiners, and `evaluate`
+  are untouched. The new pieces are *additive*.
+- A **`Predictor` seam**: an object exposing `.dist(history)` / `.observe(history, symbol)` /
+  `.reset()`. `CachePredictor` implements it over the existing global model + cache + combiner, and
+  `make_predictor(global_model, approach=…)` lets the **caller select the approach**
+  (`global` / `linear` / `dirichlet` now; `ppm` arrives in 2.6) without touching call sites.
+- `generate(predictor, length, rng, prompt=…)` streams symbols prequentially (score-then-observe,
+  the inference-time discipline); `suggest(predictor, history, k)` returns the top-k next symbols —
+  i.e. predictive text. Text-agnostic: integers in/out, decoded by `text_adapter`.
+
+**Tasks**
+- Add `CachePredictor`, `make_predictor`, `generate`, `suggest` to `markov_cache.py` (reusing
+  `global_dist` / `combine_*`, so no prediction math is duplicated).
+- `demo_generate.py`: char-level text generation (global-only vs. +cache, decoded to real text) and
+  word-level predictive-text suggestion, switching approach via the caller config.
+
+**Acceptance criteria**
+- `generate` produces a valid symbol stream of the requested length; with a char-level model on real
+  text it yields locally English-looking output, and switching `approach` changes it as expected.
+- `suggest` returns a descending-probability top-k that sums into a valid distribution.
+- Zero changes to `MarkovCounts` / `BackoffModel` / `evaluate`; the approach is selected by the caller.
+
+### 2.6 ⬜ PPM / induction predictor  *(FINAL ITEM)*
+
+**Why this is last.** It is the payoff. Items 2.1–2.3 showed, with real numbers, the core weakness of
+a *fixed-order* cache: it must pick one order and thereby trade specificity against estimability
+(stage-1 §7.3), and it collapses in the sparse, large-`V` regime (item 2.1). The fix is a
+**variable-order** local model.
 
 **What to build**
 - A local predictor that, at each step, finds the **longest suffix of the current sequence that has
   occurred before** and predicts its continuation, **backing off** to shorter suffixes when the long
   match is unseen. This is **Prediction by Partial Matching (PPM)**; it is also, structurally, what a
   transformer **induction head** computes ("saw `A B` … now see `A` → predict `B`").
-- Slot it in as a drop-in alternative to the fixed-order cache, combined with the global model through
-  the *same* interpolation/Dirichlet machinery, so results are directly comparable.
+- Implement it as a **`PpmPredictor` behind the item-2.5 `Predictor` seam** (`approach='ppm'`): a
+  drop-in *selectable* alternative to the fixed-order cache, combined with the global model through
+  the *same* machinery, so the original code stays in place and results are directly comparable.
 
 **Acceptance criteria**
 - On the stage-1 synthetic source, PPM matches or beats the best fixed-order cache **without being
@@ -285,7 +333,8 @@ a **variable-order** local model.
 | **M2 — Real text** | 2.1 + 2.2 | ✅ Regime map written; cache marginal-to-harmful; back-off baseline (+1.26 bits at word level) |
 | **M3 — Tuning** | 2.3 | ✅ Context-reliance plot; held-out tuned weights beat hand-set |
 | **M4 — GUI demo** | 2.4 | ✅ Streamlit app: knobs + warm-up curve + streaming view + sweeps; verified via AppTest |
-| **M5 — Stage 2 (PPM)** | 2.5 | PPM beats fixed cache in the harsh regime, order-free |
+| **M5 — Generator** | 2.5 | ✅ Caller-configurable predictor seam; text generation + predictive-text suggestion |
+| **M6 — Stage 2 (PPM)** | 2.6 | PPM beats fixed cache in the harsh regime, order-free |
 
 ---
 
@@ -298,4 +347,6 @@ a **variable-order** local model.
 - [ ] Combiners verified to reduce to the global model on an empty cache.
 - [ ] Real-text adapter has a round-trip test (ids → tokens → ids).
 - [ ] GUI streaming view's running bits/symbol cross-checks against `evaluate()` on the same seed.
+- [ ] `generate` is reproducible under a fixed seed; `suggest` returns a descending, valid top-k.
+- [ ] Switching the predictor `approach` changes behaviour without touching `MarkovCounts`/`evaluate`.
 - [ ] PPM back-off verified to never return probability 0 (must always reach a smoothed base).

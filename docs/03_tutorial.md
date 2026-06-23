@@ -181,6 +181,36 @@ print(f"global={g:.3f}  linear={lin:.3f}  dirichlet={dir_:.3f}  bits/symbol")
   prequential bits/symbol. `method` is `"global"`, `"linear"`, or `"dirichlet"`; `weight` is `lam`
   (linear) or `a` (Dirichlet).
 
+### 5.3 Generating text and suggesting the next token
+
+The same models can *generate*, not just score. The caller picks the **approach**; the original
+Markov code is reused, never replaced.
+
+```python
+from markov_cache import BackoffModel, make_predictor, generate, suggest
+from text_adapter import encode_text, to_documents
+import numpy as np
+
+text = open("mybook.txt").read()
+adapter, ids, _ = encode_text(text, "char")
+gm = BackoffModel(4, adapter.V).fit(to_documents(ids, 1000))
+
+# Autoregressive generation. Swap approach= to "global" / "linear" / "dirichlet".
+pred = make_predictor(gm, approach="dirichlet", cache_order=4)
+out = generate(pred, length=300, rng=np.random.default_rng(0),
+               prompt=adapter.encode(list("It is a truth ")))
+print("".join(adapter.decode(out)))
+
+# Predictive text: top-k next symbols (e.g. word-level for next-word suggestions).
+for sym, p in suggest(make_predictor(gm, approach="global"), adapter.encode(list("It is ")), k=5):
+    print(adapter.itos[sym], round(p, 3))
+```
+
+`make_predictor(...)` returns an object with `.dist(history)` / `.observe(history, symbol)` /
+`.reset()`; `generate` streams symbols prequentially (score-then-observe), `suggest` is read-only.
+See `demo_generate.py` for a full run. (PPM, dev-plan item 2.6, will be selectable as
+`approach="ppm"` with no other code change.)
+
 ---
 
 ## 6. Feeding in your own sequences

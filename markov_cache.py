@@ -261,3 +261,91 @@ def reliance_curve(test_docs, global_model, *, cache_order, a,
             total_bits += bits; total_n += 1
             cache.observe(hist, sym)                  # update AFTER scoring
     return total_bits / total_n, bb / np.maximum(bn, 1), rb / np.maximum(bn, 1)
+
+
+# --------------------------------------------------------------------------- #
+# Predictors, generation & suggestion
+#
+# A thin, caller-configurable seam on top of the existing models. The *approach*
+# (global / linear / dirichlet -- and 'ppm' once item 2.6 lands) is chosen by the
+# caller; the original Markov code is reused, never replaced. The same Predictor
+# object is used to score, to generate, and to suggest, so call sites don't change
+# when the approach does.
+# --------------------------------------------------------------------------- #
+class CachePredictor:
+    """Next-symbol predictor: a frozen global model + an online cache, combined by
+    a chosen method. Implements the Predictor interface used by `generate` and
+    `suggest`:
+
+        .dist(history)            -> length-V predictive distribution (sums to 1)
+        .observe(history, symbol) -> stream a symbol in (updates the cache)
+        .reset()                  -> empty the cache (start a fresh sequence)
+
+    `method` selects the approach: 'global' (no cache), 'linear' (fixed lambda),
+    'dirichlet' (adaptive). PPM (item 2.6) will expose this same interface, so
+    nothing downstream needs to change to swap it in."""
+
+    def __init__(self, global_model, *, method="dirichlet", cache_order=1,
+                 weight=1.0, g_alpha=0.1):
+        self.global_model = global_model
+        self.V = global_model.V
+        self.method = method
+        self.cache_order = cache_order
+        self.weight = weight
+        self.g_alpha = g_alpha
+        self.cache = None if method == "global" else MarkovCounts(cache_order, self.V)
+
+    def dist(self, history):
+        pg = global_dist(self.global_model, history, alpha=self.g_alpha)
+        if self.method == "global":
+            return pg
+        if self.method == "linear":
+            return combine_linear(pg, self.cache, history, self.weight)
+        if self.method == "dirichlet":
+            return combine_dirichlet(pg, self.cache, history, self.weight)
+        raise ValueError(self.method)
+
+    def observe(self, history, symbol):
+        if self.cache is not None:
+            self.cache.observe(history, symbol)
+
+    def reset(self):
+        if self.cache is not None:
+            self.cache = MarkovCounts(self.cache_order, self.V)
+
+
+def make_predictor(global_model, *, approach="dirichlet", cache_order=1,
+                   weight=1.0, g_alpha=0.1):
+    """Build a caller-configurable predictor. `approach` in
+    {'global','linear','dirichlet'} now; 'ppm' arrives in item 2.6. Returns an
+    object with the .dist/.observe/.reset interface."""
+    if approach in ("global", "linear", "dirichlet"):
+        return CachePredictor(global_model, method=approach, cache_order=cache_order,
+                              weight=weight, g_alpha=g_alpha)
+    raise ValueError(f"unknown approach {approach!r}")
+
+
+def generate(predictor, length, rng, prompt=None):
+    """Autoregressively sample `length` symbols from a predictor, updating it as it
+    goes (prequential -- the same score-then-observe discipline as inference). An
+    optional `prompt` (list of ints) primes the predictor first. Returns the full
+    symbol list (prompt + generated)."""
+    seq = []
+    for sym in (prompt or []):
+        predictor.observe(seq, sym)          # prime: stream the prompt in
+        seq.append(sym)
+    for _ in range(length):
+        p = predictor.dist(seq)
+        nxt = int(rng.choice(len(p), p=p))
+        predictor.observe(seq, nxt)
+        seq.append(nxt)
+    return seq
+
+
+def suggest(predictor, history, k=3):
+    """Predictive-text style: the top-k most likely next symbols and probabilities,
+    given `history`, as a list of (symbol, prob) in descending order. Read-only --
+    does not modify the predictor."""
+    p = predictor.dist(history)
+    top = np.argsort(p)[::-1][:k]
+    return [(int(i), float(p[i])) for i in top]
