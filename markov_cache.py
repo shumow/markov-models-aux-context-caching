@@ -26,6 +26,20 @@ import numpy as np
 
 LOG2E = 1.0 / np.log(2.0)
 
+# Public API. Downstream consumers (e.g. the TrustIsTheAttackSurface poisoning
+# analysis) depend on this surface; treat additions as deliberate and keep it stable.
+__all__ = [
+    # synthetic source
+    "peaky_transition_matrix", "sample_document", "make_corpus",
+    # models / predictors
+    "MarkovCounts", "BackoffModel", "CachePredictor", "PpmPredictor",
+    # distributions / combination
+    "global_dist", "combine_linear", "combine_dirichlet",
+    # evaluation / use
+    "evaluate", "reliance_curve", "evaluate_predictor",
+    "make_predictor", "generate", "suggest", "tune_ppm",
+]
+
 
 # --------------------------------------------------------------------------- #
 # Synthetic source
